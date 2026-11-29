@@ -1,0 +1,17 @@
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+	}
+}
+
+checkin.jasonxiang.com {
+	request_body {
+		max_size 21MiB
+	}
+
+	reverse_proxy checkin:4321
+}

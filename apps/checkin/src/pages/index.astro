@@ -1,0 +1,201 @@
+---
+import '@fontsource-variable/bodoni-moda';
+import '@fontsource-variable/dm-sans';
+import '../styles/global.css';
+import { config } from '../lib/config.mjs';
+import { readSession } from '../lib/security.mjs';
+
+let authenticated = false;
+let available = true;
+try { authenticated = Boolean(readSession(Astro.request, config())); }
+catch { available = false; Astro.response.status = 503; }
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f7f1e8" />
+    <meta name="description" content="Private photo check-in. Validate the date and location in an original camera photo." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Check in — Xiang Labs</title>
+    <link rel="canonical" href="https://checkin.jasonxiang.com/" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="masthead">
+        <a class="brand" href="https://jasonxiang.com/" aria-label="Xiang Labs home">xiang<span>—</span>labs</a>
+        <span class="domain">checkin.jasonxiang.com</span>
+      </header>
+      <main>
+        <div class="intro">
+          <span class="eyebrow">A moment, marked</span>
+          <h1>Check in<span class="period">.</span></h1>
+          <p class="lede">An original photo. A date and a place.</p>
+        </div>
+        {!available ? (
+          <section class="panel" aria-labelledby="unavailable-title">
+            <h2 id="unavailable-title">Not quite ready</h2>
+            <p>Check-in is not configured yet. Please try again later.</p>
+          </section>
+        ) : !authenticated ? (
+          <section class="panel" aria-labelledby="login-title">
+            <span class="eyebrow">Private access</span>
+            <h2 id="login-title">Your access token</h2>
+            <p>Enter your secret token to use photo check-in on this device.</p>
+            <form id="login-form">
+              <label for="token">Access token</label>
+              <input id="token" name="token" type="password" autocomplete="current-password" required maxlength="256" spellcheck="false" autocapitalize="none" />
+              <button id="login-button" type="submit">Unlock check-in <span aria-hidden="true">↗</span></button>
+            </form>
+            <p class="hint">Access lasts seven days. Keep your token private.</p>
+          </section>
+        ) : (
+          <section class="panel" aria-labelledby="capture-title">
+            <div class="panel-heading">
+              <span class="eyebrow">Photo check-in</span>
+              <button id="logout-button" class="text-button" type="button">Sign out</button>
+            </div>
+            <h2 id="capture-title">Capture this moment</h2>
+            <p>Choose an action, then take a photo. Your browser may offer a photo picker instead of opening the camera.</p>
+            <div class="actions">
+              <button class="capture-button" data-event="check_in" type="button">Check in <span aria-hidden="true">↗</span></button>
+              <button class="capture-button secondary" data-event="check_out" type="button">Check out <span aria-hidden="true">↗</span></button>
+            </div>
+            <input id="photo" class="camera-input" type="file" accept="image/*" capture="environment" tabindex="-1" aria-label="Take or choose an original photo" />
+            <p class="hint">Original JPEG or HEIC/HEIF · up to 20 MiB</p>
+            <details>
+              <summary>Help with photo date and location</summary>
+              <p>Use the native Camera app and upload the original file. Editing, screenshots, sharing apps or browser conversion can remove metadata.</p>
+              <p><strong>iPhone:</strong> Settings → Privacy &amp; Security → Location Services → enable; Camera → While Using the App; enable Precise Location. Take a new photo in the native Camera app.</p>
+              <p><strong>Android:</strong> Settings → Location → App permissions → Camera → allow location; enable Save location / Location tags in the Camera app. Take a new native-camera photo. Setting names vary by device.</p>
+            </details>
+          </section>
+        )}
+        <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true" data-state="ready">
+          <span class="status-dot" aria-hidden="true"></span>
+          <p id="status-text">{!available ? 'Service unavailable.' : authenticated ? 'Ready when you are.' : 'Enter your token to begin.'}</p>
+        </div>
+        <section id="result" class="result" aria-labelledby="result-title" hidden>
+          <span class="eyebrow" id="result-action"></span>
+          <h2 id="result-title">Photo metadata validated</h2>
+          <p id="result-time"></p>
+          <p>GPS coordinates found.</p>
+          <p class="hint">Validation only. No attendance record has been saved.</p>
+        </section>
+        <noscript><p class="noscript">Enable JavaScript to sign in and upload a photo.</p></noscript>
+      </main>
+      <footer>
+        <span>xiang—labs</span>
+        <p>Photos are processed temporarily, never saved. Only date and GPS metadata are checked.</p>
+      </footer>
+    </div>
+    <script>
+      const status = document.querySelector<HTMLElement>('#status')!;
+      const statusText = document.querySelector<HTMLElement>('#status-text')!;
+      const result = document.querySelector<HTMLElement>('#result')!;
+      const setStatus = (message: string, state = 'ready') => {
+        status.dataset.state = state;
+        statusText.textContent = message;
+      };
+      const messageFrom = async (response: Response) => {
+        try { return (await response.json()).error?.message || 'Something went wrong. Please try again.'; }
+        catch { return response.status === 413 ? 'The photo is too large. Choose a photo under 20 MiB.' : 'Something went wrong. Please try again.'; }
+      };
+
+      const loginForm = document.querySelector<HTMLFormElement>('#login-form');
+      loginForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const token = document.querySelector<HTMLInputElement>('#token')!;
+        const button = document.querySelector<HTMLButtonElement>('#login-button')!;
+        button.disabled = true;
+        setStatus('Checking your token…', 'busy');
+        try {
+          const response = await fetch('/api/login', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: token.value }),
+          });
+          token.value = '';
+          if (!response.ok) { setStatus(await messageFrom(response), 'error'); return; }
+          window.location.reload();
+        } catch { token.value = ''; setStatus('Could not connect. Please try again.', 'error'); }
+        finally { button.disabled = false; }
+      });
+
+      document.querySelector<HTMLButtonElement>('#logout-button')?.addEventListener('click', async (event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        try {
+          const response = await fetch('/api/logout', { method: 'POST' });
+          if (!response.ok) { setStatus(await messageFrom(response), 'error'); return; }
+          window.location.reload();
+        } catch { setStatus('Could not sign out. Please try again.', 'error'); }
+        finally { button.disabled = false; }
+      });
+
+      const photoInput = document.querySelector<HTMLInputElement>('#photo');
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('.capture-button')];
+      let eventType = 'check_in';
+      let processing = false;
+      buttons.forEach(button => button.addEventListener('click', () => {
+        if (processing || !photoInput) return;
+        eventType = button.dataset.event!;
+        result.hidden = true;
+        photoInput.value = '';
+        setStatus('Opening camera or photo picker…');
+        photoInput.click();
+      }));
+      photoInput?.addEventListener('cancel', () => setStatus('No photo selected. Ready to try again.'));
+      photoInput?.addEventListener('change', () => {
+        const file = photoInput.files?.[0];
+        if (!file || processing) return;
+        if (file.size > 20 * 1024 * 1024) {
+          photoInput.value = '';
+          setStatus('The photo is too large. Choose a photo under 20 MiB.', 'error');
+          return;
+        }
+        processing = true;
+        buttons.forEach(button => button.disabled = true);
+        result.hidden = true;
+        setStatus('Uploading original photo…', 'busy');
+        const body = new FormData();
+        body.append('eventType', eventType);
+        body.append('photo', file);
+        const request = new XMLHttpRequest();
+        request.open('POST', '/api/checkin');
+        request.timeout = 60000;
+        request.upload.addEventListener('load', () => setStatus('Reading date and location metadata…', 'busy'));
+        const finish = () => {
+          processing = false;
+          buttons.forEach(button => button.disabled = false);
+          photoInput.value = '';
+        };
+        request.addEventListener('load', () => {
+          try {
+            const response = JSON.parse(request.responseText);
+            if (request.status !== 200 || !response.ok) {
+              setStatus(response.error?.message || 'Could not validate this photo. Please try again.', 'error');
+              if (request.status === 401) {
+                buttons.forEach(button => button.hidden = true);
+                setStatus('Your session has expired. Reload this page to sign in again.', 'error');
+              }
+              return;
+            }
+            document.querySelector('#result-action')!.textContent = response.eventType === 'check_in' ? 'Check in' : 'Check out';
+            // Preserve the camera's wall-clock time instead of converting to the browser's timezone.
+            document.querySelector('#result-time')!.textContent = `Captured ${response.captureTime.replace('T', ' ')}${response.timezoneOffset ? '' : ' (timezone not recorded)'}`;
+            result.hidden = false;
+            setStatus('Photo metadata validated.', 'success');
+          } catch {
+            setStatus(request.status === 413 ? 'The photo is too large. Choose a photo under 20 MiB.' : 'Could not validate this photo. Please try again.', 'error');
+          } finally { finish(); }
+        });
+        request.addEventListener('error', () => { setStatus('Upload failed. Check your connection and try again.', 'error'); finish(); });
+        request.addEventListener('timeout', () => { setStatus('Upload timed out. Please try again.', 'error'); finish(); });
+        request.send(body);
+      });
+    </script>
+  </body>
+</html>

@@ -24,7 +24,11 @@ Astro outputs a static site to `dist/`. Deploy the **contents of `dist/`** to th
 
 The initial static build has been deployed directly to Hostinger. `.hostinger/site.json` records the deployment target. Git auto-deployment is not configured; future source changes need a fresh build and deployment.
 
-## Editing
+## Photo check-in app
+
+The homepage links to `https://checkin.jasonxiang.com/`. Its separate Node-backed Astro application lives in [`apps/checkin`](apps/checkin/README.md), with token access and original-photo date/GPS validation. It must be built and hosted separately; the root build remains static. The subdomain has not been deployed or configured by this change.
+
+## Editing the landing page
 
 - `src/pages/index.astro`: page content and B2W links.
 - `src/styles/global.css`: responsive layout, colors, and typography.

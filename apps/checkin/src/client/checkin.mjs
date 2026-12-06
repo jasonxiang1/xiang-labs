@@ -8,8 +8,42 @@ export function mountCheckin(doc = document, win = window) {
   const actions = q('#event-actions'), cancelButton = q('#cancel-button'), retry = q('#retry-location');
   const notice = q('#camera-notice'), status = q('#status'), statusText = q('#status-text');
   const result = q('#result');
-  let current = null;
   const showStatus = (text, state = 'ready') => { status.dataset.state = state; statusText.textContent = text; };
+  let current = null;
+  let statusGeneration = 0;
+  const refresh = q('#refresh-event');
+  const savedID = () => { try { return win.sessionStorage.getItem('checkin-event'); } catch { return null; } };
+  const rememberID = id => { try { win.sessionStorage.setItem('checkin-event', id); } catch {} };
+  const deliveryText = state => ({
+    queued: 'Saved. Waiting to send to OpenClaw.',
+    retrying: 'Saved. Delivery is delayed; the server will retry automatically.',
+    accepted: 'OpenClaw accepted this event for processing. Attendance processing and WhatsApp delivery are not yet confirmed here.',
+    blocked: 'Saved. OpenClaw rejected delivery; the server configuration needs attention.',
+    disabled: 'Saved on this server. OpenClaw forwarding is not configured.',
+  }[state] || 'Saved. Delivery status is unavailable.');
+
+  async function checkDelivery(id, generation = ++statusGeneration, poll = 0) {
+    if (generation !== statusGeneration || current) return;
+    refresh.hidden = false;
+    refresh.dataset.eventId = id;
+    try {
+      const response = await win.fetch(`/api/checkin/events/${encodeURIComponent(id)}`, { cache: 'no-store' });
+      if (generation !== statusGeneration || current) return;
+      if (!response.ok) {
+        showStatus(response.status === 404 ? 'This submission is not available in this login session. Check with the operator before repeating an uncertain submission.' : 'Could not check submission status. Try again here.', 'error');
+        return;
+      }
+      const data = await response.json();
+      if (generation !== statusGeneration || current) return;
+      q('#result-delivery').textContent = deliveryText(data.deliveryStatus);
+      if (result.hidden) showStatus(deliveryText(data.deliveryStatus), 'ready');
+      if (['queued', 'retrying'].includes(data.deliveryStatus) && poll < 30) {
+        win.setTimeout(() => void checkDelivery(id, generation, poll + 1), 2000);
+      }
+    } catch { if (generation === statusGeneration && !current) showStatus('Could not check submission status. Try again here.', 'error'); }
+  }
+  refresh.addEventListener('click', () => { if (refresh.dataset.eventId) void checkDelivery(refresh.dataset.eventId); });
+  if (savedID()) void checkDelivery(savedID());
   const live = attempt => current === attempt;
 
   function clearAttempt(message, state = 'ready') {
@@ -72,12 +106,14 @@ export function mountCheckin(doc = document, win = window) {
   }
 
   async function begin(eventType) {
+    statusGeneration++;
+    refresh.hidden = true;
     clearAttempt();
     result.hidden = true;
     if (!win.isSecureContext) return showStatus('Camera and location need HTTPS, or localhost on this computer.', 'error');
     if (!win.navigator.mediaDevices?.getUserMedia) return showStatus('This browser cannot open the camera. Use an up-to-date Safari or Chrome browser.', 'error');
     if (!win.navigator.geolocation) return showStatus('This browser cannot request location. Use an up-to-date Safari or Chrome browser.', 'error');
-    const attempt = { eventType, photo: null, location: null, stream: null, submitting: false };
+    const attempt = { eventType, eventId: win.crypto.randomUUID(), photo: null, location: null, stream: null, submitting: false };
     current = attempt;
     actions.hidden = true;
     pane.hidden = false;
@@ -149,8 +185,23 @@ export function mountCheckin(doc = document, win = window) {
     attempt.abortUpload = new AbortController();
     const timeout = win.setTimeout(() => attempt.abortUpload.abort(), 60000);
     showStatus('Validating photo and location…', 'busy');
+    rememberID(attempt.eventId);
     try {
-      const response = await win.fetch('/api/checkin', { method: 'POST', body, signal: attempt.abortUpload.signal });
+      let response;
+      // Reuse the exact ID, metadata and photo if the server response is lost.
+      for (let tries = 0; tries < 3; tries++) {
+        try {
+          response = await win.fetch('/api/checkin', {
+            method: 'POST', headers: { 'Idempotency-Key': attempt.eventId }, body, signal: attempt.abortUpload.signal,
+          });
+          if (response.status < 500 || tries === 2) break;
+          await response.body?.cancel();
+        } catch (error) {
+          if (tries === 2 || attempt.abortUpload.signal.aborted) throw error;
+        }
+        await new Promise(resolve => win.setTimeout(resolve, 1000));
+        if (!live(attempt)) return;
+      }
       if (!live(attempt)) return;
       let data;
       try { data = await response.json(); }
@@ -167,11 +218,18 @@ export function mountCheckin(doc = document, win = window) {
       q('#result-action').textContent = data.eventType === 'check_in' ? 'Check in' : 'Check out';
       q('#result-time').textContent = `Captured ${new Date(data.capturedAt).toLocaleString()}`;
       q('#result-accuracy').textContent = `Device-reported accuracy: approximately ${Math.ceil(data.accuracyMeters)} meters.`;
-      clearAttempt('Photo and location validated.', 'success');
+      q('#result-event').textContent = `Submission: ${data.eventId}`;
+      q('#result-delivery').textContent = deliveryText(data.deliveryStatus);
+      clearAttempt('Check-in saved. Photo and location validated.', 'success');
       result.hidden = false;
       result.scrollIntoView({ block: 'nearest' });
+      void checkDelivery(data.eventId);
     } catch (error) {
-      if (live(attempt)) clearAttempt(error.name === 'AbortError' ? 'Submission timed out. Please take another photo and try again.' : error.message, 'error');
+      if (live(attempt)) {
+        clearAttempt(error.name === 'AbortError' ? 'The response timed out. Check submission status before taking another photo.' : error.message, 'error');
+        refresh.dataset.eventId = attempt.eventId;
+        refresh.hidden = false;
+      }
     } finally { win.clearTimeout(timeout); }
   }
 

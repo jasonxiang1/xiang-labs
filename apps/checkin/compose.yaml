@@ -6,6 +6,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      CHECKIN_DATA_DIR: /app/data
+    volumes:
+      - checkin_data:/app/data
 
   caddy:
     image: caddy:2
@@ -21,5 +25,6 @@ services:
       - caddy_config:/config
 
 volumes:
+  checkin_data:
   caddy_data:
   caddy_config:

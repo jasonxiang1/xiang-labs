@@ -92,6 +92,27 @@ try {
     if (process.env.CHECKIN_SCREENSHOTS && eventType === 'check_in') await page.screenshot({ path: join(process.env.CHECKIN_SCREENSHOTS, 'confirmed.png'), fullPage: true });
   });
 
+  await check('lost response retries the same capture and reload recovers local delivery status', {}, async page => {
+    const submissions = [];
+    await page.route('**/api/checkin', async route => {
+      const request = route.request();
+      const upstream = await route.fetch();
+      const data = await upstream.json();
+      submissions.push({ id: request.headers()['idempotency-key'], receivedAt: data.receivedAt, eventId: data.eventId });
+      if (submissions.length === 1) await route.abort('failed');
+      else await route.fulfill({ response: upstream });
+    });
+    await begin(page);
+    await page.locator('#snap-button').click();
+    await page.locator('#result').waitFor({ state: 'visible' });
+    assert.equal(submissions.length, 2);
+    assert.deepEqual(submissions[0], submissions[1]);
+    assert.match(await page.locator('#result-delivery').textContent(), /not configured/);
+    await page.reload();
+    await expectText(page, 'Saved on this server');
+    assert.equal(await page.locator('#refresh-event').isVisible(), true);
+  });
+
   for (const [mode, text] of [['denied', 'Camera permission is blocked'], ['missing', 'No camera was found'], ['unsupported', 'cannot open the camera']]) {
     await check(`camera ${mode}`, { cameraMode: mode }, async page => {
       await page.locator('[data-event="check_in"]').click();

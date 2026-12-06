@@ -74,7 +74,7 @@ catch { available = false; Astro.response.status = 503; }
               <button id="retry-location" type="button" hidden>Retry location</button>
             </section>
             <a id="reload-login" href="/" hidden>Reload to sign in</a>
-            <p class="hint">Your photo stays temporary. Location is requested directly from your device.</p>
+            <p class="hint">Photos are temporary. Capture time and location are saved for attendance and shared with the configured check-in workflow.</p>
             <details>
               <summary>Help with camera and location</summary>
               <p>Allow camera and location access for this website when prompted. If blocked, change this website’s permissions in Safari or Chrome settings, then retry here.</p>
@@ -89,17 +89,19 @@ catch { available = false; Astro.response.status = 503; }
         </div>
         <section id="result" class="result" aria-labelledby="result-title" hidden>
           <span class="eyebrow" id="result-action"></span>
-          <h2 id="result-title">Photo and location validated</h2>
+          <h2 id="result-title">Check-in saved</h2>
           <p id="result-time"></p>
           <p>Current location confirmed.</p>
           <p id="result-accuracy" class="hint"></p>
-          <p class="hint">Validation only. No attendance record has been saved.</p>
+          <p id="result-event" class="hint"></p>
+          <p id="result-delivery" class="hint" aria-live="polite"></p>
         </section>
+        <button id="refresh-event" class="text-button" type="button" hidden>Check submission status</button>
         <noscript><p class="noscript">Enable JavaScript to sign in and capture a photo.</p></noscript>
       </main>
       <footer>
         <span>xiang—labs</span>
-        <p>Photos are temporary, never saved. Camera and location access stay on this page.</p>
+        <p>Photos are never saved. Attendance metadata is stored privately and forwarded to the configured workflow.</p>
       </footer>
     </div>
     <script>

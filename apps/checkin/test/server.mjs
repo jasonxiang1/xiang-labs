@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function startBuiltServer() {
+export async function startBuiltServer(extraEnv = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'checkin-server-'));
   const probe = createServer();
   probe.listen(0, '127.0.0.1');
@@ -22,8 +22,11 @@ export async function startBuiltServer() {
       ...process.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'development',
       ASTRO_NODE_LOGGING: 'disabled', CHECKIN_ORIGIN: origin,
       CHECKIN_CONFIG_FILE: join(directory, '.env'),
+      CHECKIN_DATA_DIR: join(directory, 'data'),
+      CHECKIN_OPENCLAW_HOOK_URL: '', CHECKIN_OPENCLAW_HOOK_TOKEN: '',
       CHECKIN_TOKEN_SHA256: createHash('sha256').update(token).digest('hex'),
       CHECKIN_SESSION_SECRET: randomBytes(32).toString('hex'),
+      ...extraEnv,
     },
   });
   const exited = once(child, 'exit');

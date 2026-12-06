@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { getConfig } from './security.mjs';
+import { integrationConfig } from './integration-config.mjs';
 
 export const credentialKeys = ['CHECKIN_TOKEN_SHA256', 'CHECKIN_SESSION_SECRET'];
 export const defaultConfigPath = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '.env');
@@ -34,8 +35,10 @@ export function validateEnvironment(env) {
   if (Buffer.byteLength(env.CHECKIN_SESSION_SECRET || '') < 32) {
     throw new Error('CHECKIN_SESSION_SECRET is missing or invalid. Run npm run setup.');
   }
-  try { return getConfig(env); }
+  let config;
+  try { config = getConfig(env); }
   catch { throw new Error('CHECKIN_ORIGIN must be an HTTPS origin, or HTTP loopback for local development.'); }
+  return { ...config, ...integrationConfig(env) };
 }
 
 export async function checkReadiness(env) {

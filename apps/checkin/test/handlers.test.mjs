@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHandlers } from '../src/lib/handlers.mjs';
+import { createHandlers as handlersFactory } from '../src/lib/handlers.mjs';
+import { EventStore } from '../src/lib/events.mjs';
+const createHandlers = options => handlersFactory({ store: new EventStore(':memory:'), ...options });
 import { createSession } from '../src/lib/security.mjs';
 import { config, jpeg, loginRequest, metadata, uploadRequest } from './helpers.mjs';
 

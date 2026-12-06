@@ -15,7 +15,9 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/scripts ./scripts
-COPY --from=build /app/src/lib/security.mjs /app/src/lib/runtime-config.mjs ./src/lib/
+COPY --from=build /app/src/lib/ ./src/lib/
+RUN mkdir -p /app/data && chown node:node /app/data && chmod 700 /app/data
+ENV CHECKIN_DATA_DIR=/app/data
 USER node
 EXPOSE 4321
 CMD ["node", "scripts/run.mjs", "start"]

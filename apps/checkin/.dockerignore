@@ -5,3 +5,5 @@ dist
 .env.*
 .git
 test
+.data
+*.sqlite*

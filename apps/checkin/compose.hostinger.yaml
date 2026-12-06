@@ -1,0 +1,209 @@
+# Combined VPS stack template based on the supplied Compose file.
+# Preserve the existing project name: openclaw_jason_dev.
+# Prepare storage first; deployment is a separate step.
+services:
+  openclaw-jason-dev:
+    image: openclaw-custom-image-24-04:latest
+    pull_policy: never
+    tty: true
+    stdin_open: true
+    command: ["openclaw", "gateway", "run"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 360s
+    volumes:
+      - /root/openclaw_jason_dev:/root
+    ports:
+      - "18789:18789"
+    environment:
+      B2W_ANALYTICS_HOST: superset-db
+      B2W_ANALYTICS_PORT: "5432"
+      B2W_ANALYTICS_DATABASE: b2w_analytics
+      B2W_ANALYTICS_USER: b2w_importer
+      B2W_ANALYTICS_PASSWORD: ${B2W_ANALYTICS_PASSWORD:?Set B2W_ANALYTICS_PASSWORD}
+      B2W_SUPERSET_URL: "http://superset:8088"
+      B2W_SUPERSET_API_USERNAME: b2w_automation
+      B2W_SUPERSET_API_PASSWORD: ${B2W_SUPERSET_API_PASSWORD:?Set B2W_SUPERSET_API_PASSWORD}
+
+  checkin:
+    image: xiang-checkin:local
+    pull_policy: never
+    build:
+      context: /opt/xiang-labs/apps/checkin
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    volumes:
+      - checkin_data:/app/data
+    env_file:
+      - path: /opt/xiang-labs/apps/checkin/.env
+        required: false
+    expose:
+      - "4321"
+    networks:
+      default: {}
+      checkin_proxy:
+        aliases:
+          - checkin-jason-dev
+    environment:
+      CHECKIN_DATA_DIR: /app/data
+      CHECKIN_OPENCLAW_AGENT_ID: main
+      CHECKIN_OPENCLAW_HOOK_URL: ${CHECKIN_OPENCLAW_HOOK_URL:?Set CHECKIN_OPENCLAW_HOOK_URL}
+      CHECKIN_OPENCLAW_HOOK_TOKEN: ${CHECKIN_OPENCLAW_HOOK_TOKEN:?Set CHECKIN_OPENCLAW_HOOK_TOKEN}
+
+  # Prepare storage only; this does not start/recreate the website or send events.
+  checkin-storage-init:
+    image: xiang-checkin:local
+    pull_policy: never
+    profiles: [tools]
+    user: "0:0"
+    restart: "no"
+    volumes:
+      - checkin_data:/data
+    command: ["sh", "-c", "chown node:node /data && chmod 700 /data"]
+
+  checkin-setup:
+    image: xiang-checkin:local
+    pull_policy: never
+    profiles:
+      - tools
+    restart: "no"
+    # Only this one-time setup service runs as root.
+    # The application itself runs as the image's node user.
+    user: "0:0"
+    volumes:
+      - type: bind
+        source: /opt/xiang-labs/apps/checkin
+        target: /config
+        bind:
+          create_host_path: false
+    command:
+      - node
+      - scripts/credentials.mjs
+      - setup
+      - --config
+      - /config/.env
+      - --origin
+      - https://checkin.jasonxiang.com
+    # The new token is displayed in the attached setup terminal.
+    # Do not retain it in Docker's container logs.
+    logging:
+      driver: none
+
+  superset:
+    image: ghcr.io/jasonxiang1/b2w-superset:ver-002
+    pull_policy: never
+    container_name: superset
+    depends_on:
+      superset-db:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_CONFIG_PATH: /app/superset_config.py
+      DATABASE_DIALECT: postgresql+psycopg2
+      DATABASE_DB: superset
+      DATABASE_HOST: superset-db
+      DATABASE_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      DATABASE_USER: superset
+      DATABASE_PORT: "5432"
+      OPENCLAW_GATEWAY_URL: ${OPENCLAW_GATEWAY_URL:-}
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:-}
+      OPENCLAW_AGENT_ID: ${OPENCLAW_AGENT_ID:-main}
+    ports:
+      - "127.0.0.1:8088:8088"
+    command:
+      - gunicorn
+      - "--bind"
+      - "0.0.0.0:8088"
+      - "--workers"
+      - "2"
+      - "--worker-class"
+      - gthread
+      - "--threads"
+      - "4"
+      - "--timeout"
+      - "120"
+      - "superset.app:create_app()"
+    volumes:
+      - superset_home:/app/superset_home
+      - type: bind
+        source: /opt/b2w-superset/superset_config.py
+        target: /app/superset_config.py
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    networks:
+      - default
+      - proxy-network
+
+  superset-init:
+    image: ghcr.io/jasonxiang1/b2w-superset:ver-002
+    pull_policy: never
+    depends_on:
+      superset-db:
+        condition: service_healthy
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_CONFIG_PATH: /app/superset_config.py
+      DATABASE_DIALECT: postgresql+psycopg2
+      DATABASE_DB: superset
+      DATABASE_HOST: superset-db
+      DATABASE_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      DATABASE_USER: superset
+      DATABASE_PORT: "5432"
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        superset db upgrade
+        superset fab create-admin \
+          --username admin \
+          --firstname Admin \
+          --lastname User \
+          --email admin@example.com \
+          --password "$$SUPERSET_ADMIN_PASSWORD" || true
+        superset init
+    volumes:
+      - type: bind
+        source: /opt/b2w-superset/superset_config.py
+        target: /app/superset_config.py
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: "no"
+
+  superset-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: superset
+      POSTGRES_USER: superset
+      POSTGRES_PASSWORD: ${SUPERSET_DB_PASSWORD}
+    volumes:
+      - superset_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  checkin_data:
+    external: true
+    name: xiang-checkin-data
+  superset_home:
+  superset_db_data:
+
+networks:
+  checkin_proxy:
+    external: true
+    name: checkin-proxy
+  proxy-network:
+    external: true
+    name: proxy-network

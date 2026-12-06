@@ -2,7 +2,7 @@
 
 A separate Astro app for `https://checkin.jasonxiang.com`. The repository root remains the static landing site. The flow is **token login → Check in/out → in-page camera → Snap photo → automatic photo/location validation**. No file picker, EXIF extraction, native-camera handoff, or manual upload is used.
 
-This MVP validates captures; it does not save attendance records, send notifications, or call OpenClaw. A shared token grants access, not individual user identity. Browser location and timestamps are client-supplied and do not prove physical attendance.
+This app validates captures, saves attendance metadata locally, and optionally forwards it to OpenClaw for database processing and notifications. The shared token currently assigns every event to Jason; it does not distinguish people. Browser location and timestamps are client-supplied and do not prove physical attendance.
 
 ## Review locally on your Mac
 
@@ -55,7 +55,15 @@ Development and production start commands validate configuration and the JPEG de
 
 Seven-day sessions use signed, host-only, HttpOnly, SameSite=Strict cookies (Secure on HTTPS). The token itself never enters browser storage or URLs. Logout expires that browser's cookie; copied stateless cookies remain valid until expiry or credential rotation. Keep check-in credentials separate from OpenClaw and GitHub credentials.
 
-## Build and Docker deployment
+## OpenClaw integration and existing Hostinger stack
+
+See [HOSTINGER-INTEGRATION.md](HOSTINGER-INTEGRATION.md) for the OpenClaw notification prompt, event-delivery behavior, storage preparation commands, recovery limits and the combined-stack [Compose template](compose.hostinger.yaml). That guide prepares storage without deploying or sending live messages. Do not use the standalone Caddy stack below on the existing VPS with Nginx Proxy Manager.
+
+Both `CHECKIN_OPENCLAW_HOOK_URL` and `CHECKIN_OPENCLAW_HOOK_TOKEN` must be configured to enable forwarding. The hook token must be at least 32 characters. The optional `CHECKIN_OPENCLAW_AGENT_ID` defaults to `main`. Both blank means local storage only; half-configured settings fail startup. `CHECKIN_DATA_DIR` defaults to `.data` locally and `/app/data` in Docker. Mount persistent storage at that Docker path. The supervised delivery worker runs automatically with `npm start` or `npm run dev` when forwarding is enabled; it resumes queued events after restart.
+
+`GET /api/checkin/events/{eventId}` is authenticated and scoped to the submitting login session. It reports local delivery status, never assumes downstream success from hook admission, and reports database/WhatsApp status as `unknown`. The UI polls briefly and offers a manual status refresh. There is no remote completion query configured yet. The private operator CLI is `npm run events -- status EVENT_ID` or `npm run events -- retry EVENT_ID` (reconcile with OpenClaw before replaying an accepted event).
+
+## Build and standalone Docker deployment
 
 ```sh
 npm run build
@@ -94,7 +102,7 @@ All POSTs require Origin equal to CHECKIN_ORIGIN. Existing same-origin, authenti
 - POST /api/logout: expires the browser cookie.
 - POST /api/checkin: multipart with exactly one eventType (`check_in` or `check_out`), photo (JPEG), and metadata (JSON).
 
-Metadata is `{ capturedAt, latitude, longitude, accuracyMeters, locationTimestamp }`; timestamps are UTC ISO strings with milliseconds. Success returns `{ ok, eventType, ...metadata, receivedAt }`. receivedAt is authoritative server time; other values are client-supplied. No EXIF is required or parsed.
+Metadata is `{ capturedAt, latitude, longitude, accuracyMeters, locationTimestamp }`; timestamps are UTC ISO strings with milliseconds. Success returns `{ ok, schemaVersion, eventId, personId, personName, eventType, ...metadata, receivedAt, deliveryStatus, attempts, acceptedAt, databaseStatus, whatsappStatus }`. The browser supplies a UUID-v4 `Idempotency-Key`; exact retries return the original saved event, and conflicting reuse returns 409. Without that header, the server generates an ID, so clients should supply one for safe retries. receivedAt is authoritative server time; other values are client-supplied. No EXIF is required or parsed.
 
 Coordinates must be finite and within geographic ranges; zero is valid. Accuracy must be positive and finite; there is no 50-meter threshold. Capture and location timestamps must be within 30 seconds of each other, no older than two minutes at server receipt and no more than one minute ahead. Keep device time automatic. The browser requests a fresh high-accuracy reading with a 15-second timeout, refreshes stale readings, and retains no capture after success/cancellation/session expiry. It caps the longest photo edge at 1920 pixels and encodes JPEG at quality 0.9.
 
@@ -104,14 +112,15 @@ Errors use `{ error: { code, message } }`: 400 malformed multipart, 401 authenti
 
 ## Privacy and verification
 
-The live camera preview is temporary. Images, coordinates and events are processed in memory and never written to an application database or image file. No post-capture photo preview or exact coordinates are displayed. Camera tracks stop after capture/cancel/page exit; hiding the page cancels an active capture. Uploads are aborted on cancellation and discarded server responses are ignored. Memory becomes eligible for garbage collection; immediate secure erasure is not guaranteed.
+The live camera preview and photo bytes are temporary and never written to an image file. Validated attendance metadata (including coordinates), a request fingerprint and the delivery queue are persisted in a private SQLite database. Metadata currently remains until an operator applies a retention policy. No post-capture photo preview or exact coordinates are displayed. Camera tracks stop after capture/cancel/page exit; hiding the page cancels an active capture. Uploads are aborted on cancellation and discarded server responses are ignored. Memory becomes eligible for garbage collection; immediate secure erasure is not guaranteed.
 
-Credentials, image bytes, request bodies and precise locations must not be captured by server, proxy or APM logging. No analytics or outbound OpenClaw requests are added.
+Credentials, image bytes, request bodies and precise locations must not be captured by server, proxy or APM logging. When configured, the background delivery worker sends normalized attendance metadata to the private OpenClaw hook. Images and browser session credentials are not forwarded. No unrelated analytics are added.
 
 ```sh
 npm test
 npm run build
 npm run test:server
+npm run test:integration
 npm run test:browser
 ```
 

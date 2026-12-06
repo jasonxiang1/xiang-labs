@@ -1,5 +1,7 @@
 # Check-in → OpenClaw: configuration and storage preparation
 
+For the named-token/owner-view upgrade, also follow [OWNER-SETUP.md](OWNER-SETUP.md), including the consistent SQLite backup before migration.
+
 The application changes are in the repository checkout. Deployment and live-message testing are separate, later steps. The existing VPS project is `openclaw_jason_dev`, with its Compose file at `/docker/openclaw_jason_dev/docker-compose.yml`. Keep this project name and all existing Superset volumes. Do not run the standalone Caddy Compose file on this VPS; Nginx Proxy Manager already handles HTTPS.
 
 ## 1. Prompt for OpenClaw (no dashboard link required)
@@ -39,14 +41,14 @@ The website uses the already-tested hook envelope, targets `main`, and sets `del
 
 ## 2. Website implementation and limits
 
-- Each validated capture is stored transactionally in SQLite as a normalized version-1 event and an outgoing delivery record. Jason's identity is assigned on the server. No image is stored or forwarded. A request fingerprint is stored for conflict detection.
-- The browser generates a submission UUID and reuses the ID and exact capture on automatic HTTP retries. The server rejects conflicting content or another session reusing the ID. The original `receivedAt` remains unchanged on replay, including a replay after the original capture's freshness window has expired.
+- Each validated capture is stored transactionally in SQLite as a normalized version-1 event and an outgoing delivery record. Identity is assigned on the server from the authenticated owner/member token. No image is stored or forwarded. A request fingerprint is stored for conflict detection.
+- The browser generates a submission UUID and reuses the ID and exact capture on automatic HTTP retries. The server rejects conflicting content or another person reusing the ID. The original `receivedAt` remains unchanged on replay, including a replay after the original capture's freshness window has expired.
 - A separate supervised worker sends queued events with the shared hook token and event ID as `Idempotency-Key`. Network uncertainty, HTTP 408/425/429 and 5xx retry with backoff up to approximately one hour. Other non-2xx responses block the event for operator attention. Redirects are not followed. Claims expire after a worker crash; stale workers cannot overwrite newer claims.
 - An admission response must be JSON with `ok: true` and a nonempty `runId`. Once accepted, the worker stops resending. This is at-least-once delivery until admission, not exactly-once agent execution; OpenClaw's durable event-ID deduplication remains essential.
-- `GET /api/checkin/events/{eventId}` requires the same login session that submitted the event. It returns local delivery state only. It does not expose coordinates, secrets or payloads. States are `queued`, `retrying`, `accepted`, `blocked`, or `disabled`. Database and WhatsApp status explicitly remain `unknown`.
+- `GET /api/checkin/events/{eventId}` requires a valid login for the submitting person, or the owner. It returns local delivery state only. It does not expose coordinates, secrets or payloads. States are `queued`, `retrying`, `accepted`, `blocked`, or `disabled`. Database and WhatsApp status explicitly remain `unknown`.
 - There is no agreed remote completion API/view contract yet. An accepted hook can still fail later inside OpenClaw. Verify a missing attendance record on the OpenClaw side, then use the operator retry command below if needed. Automatic post-admission reconciliation is not implemented and must not be represented as completed processing.
 - If both integration settings are absent, captures are saved locally with `disabled` delivery. Enabling forwarding does not automatically transmit previously disabled events; the operator can explicitly requeue them.
-- Browser session storage holds only the last submission ID, allowing status recovery after reload or an uncertain response. Photos and metadata are not saved in browser storage. Status is scoped to the submitting session; logging in again cannot retrieve an older session's event through that endpoint.
+- Browser session storage holds only the last submission ID, allowing status recovery after reload or an uncertain response. Photos and metadata are not saved in browser storage. Status is scoped to the submitting person across login sessions; the owner can inspect all events.
 - The queue is designed for one website replica with one local Docker volume. Keep the SQLite file, WAL and SHM together on local disk. Do not share this volume across VPS hosts or use a network filesystem.
 - Metadata, including precise location, remains stored until an explicit retention policy is added. Protect volume access and backups. There is no automatic deletion in this release. Photo bytes never go to disk.
 

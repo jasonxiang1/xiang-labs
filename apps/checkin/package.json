@@ -13,6 +13,7 @@
     "setup": "node scripts/credentials.mjs setup",
     "doctor": "node scripts/credentials.mjs doctor",
     "events": "node scripts/events.mjs",
+    "backup": "node scripts/backup.mjs",
     "token:rotate": "node scripts/credentials.mjs rotate",
     "test": "node --test test/*.test.mjs",
     "test:server": "node test/server-smoke.mjs",

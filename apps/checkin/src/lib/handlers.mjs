@@ -1,12 +1,11 @@
 import {
   HttpError, RateLimiter, clientIP, createSession, errorResponse, json, readBody,
-  readSession, requireOrigin, sessionCookie, validToken,
+  requireOrigin, sessionCookie,
 } from './security.mjs';
 import { PHOTO_BYTES, REQUEST_BYTES, validateCapture, validatePhoto } from './capture.mjs';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { eventStore, captureResponse, publicStatus, UUID } from './events.mjs';
-
-const ownerKey = (session, config) => createHmac('sha256', config.secret).update(session.sid).digest('hex');
+import { authenticatedSession, authenticateToken } from './auth.mjs';
 
 export function createHandlers({ limiter = new RateLimiter(), photoValidator = validatePhoto, store: suppliedStore } = {}) {
   const storage = config => suppliedStore || eventStore(config);
@@ -24,8 +23,9 @@ export function createHandlers({ limiter = new RateLimiter(), photoValidator = v
         if (error instanceof HttpError) throw error;
         throw new HttpError(400, 'INVALID_REQUEST', 'Submit a token to sign in.');
       }
-      if (!validToken(body?.token, config)) throw new HttpError(401, 'INVALID_TOKEN', 'The token is not valid.');
-      return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(createSession(config), config) });
+      const identity = authenticateToken(body?.token, config, storage(config));
+      if (!identity) throw new HttpError(401, 'INVALID_TOKEN', 'The token is not valid.');
+      return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(createSession(config, Date.now(), identity), config) });
     } catch (error) { return errorResponse(error); }
   }
 
@@ -40,7 +40,7 @@ export function createHandlers({ limiter = new RateLimiter(), photoValidator = v
     let admitted = false;
     try {
       requireOrigin(request, config);
-      const session = readSession(request, config);
+      const session = authenticatedSession(request, config, storage(config));
       if (!session) throw new HttpError(401, 'UNAUTHENTICATED', 'Your session has expired. Sign in again.');
       limiter.take(`upload:${session.sid}`, 10, 60 * 1000);
       if (uploadsInProgress >= 2) {
@@ -71,7 +71,7 @@ export function createHandlers({ limiter = new RateLimiter(), photoValidator = v
       if (!UUID.test(id)) throw new HttpError(400, 'INVALID_EVENT_ID', 'Use a valid submission ID.');
       const photoBytes = Buffer.from(await photo.arrayBuffer());
       const fingerprint = createHash('sha256').update(JSON.stringify([eventType, photo.type, input])).update(photoBytes).digest('hex');
-      const owner = ownerKey(session, config);
+      const owner = session.personId;
       let store;
       try { store = storage(config); }
       catch { throw new HttpError(503, 'STORAGE_UNAVAILABLE', 'Check-in storage is unavailable. Please try again shortly.'); }
@@ -80,8 +80,10 @@ export function createHandlers({ limiter = new RateLimiter(), photoValidator = v
       if (existing) return json(captureResponse(existing));
       const validated = validateCapture(input);
       await photoValidator(photoBytes, photo.type);
+      const activeSession = authenticatedSession(request, config, store);
+      if (!activeSession) throw new HttpError(401, 'UNAUTHENTICATED', 'Your access has changed. Sign in again.');
       const event = {
-        schemaVersion: 1, eventId: id, personId: 'jason', personName: 'Jason',
+        schemaVersion: 1, eventId: id, personId: activeSession.personId, personName: activeSession.personName,
         eventType, ...validated, receivedAt: new Date().toISOString(),
       };
       let row;
@@ -97,12 +99,12 @@ export function createHandlers({ limiter = new RateLimiter(), photoValidator = v
   async function eventStatus(request, id, config) {
     try {
       if (request.headers.get('sec-fetch-site') === 'cross-site') throw new HttpError(403, 'ORIGIN_REJECTED', 'Open check-in on its configured website.');
-      const session = readSession(request, config);
+      const session = authenticatedSession(request, config, storage(config));
       if (!session) throw new HttpError(401, 'UNAUTHENTICATED', 'Your session has expired. Sign in again.');
       limiter.take(`status:${session.sid}`, 120, 60 * 1000);
       if (!UUID.test(id || '')) throw new HttpError(404, 'EVENT_NOT_FOUND', 'Event not found.');
       const row = storage(config).get(id);
-      if (!row || row.owner !== ownerKey(session, config)) throw new HttpError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+      if (!row || (session.role !== 'owner' && row.person_id !== session.personId)) throw new HttpError(404, 'EVENT_NOT_FOUND', 'Event not found.');
       return json(publicStatus(row));
     } catch (error) { return errorResponse(error); }
   }

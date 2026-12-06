@@ -50,7 +50,33 @@ try {
   const replayed = await (await send()).json(); assert.equal(replayed.receivedAt, saved.receivedAt);
   assert.equal(replayed.deliveryStatus, 'accepted');
   assert.equal((await fetch(`${server.origin}/api/checkin/events/${id}`)).status, 401);
-  console.log('Integration smoke passed: website → persistent queue → real worker → local fake hook, retry and idempotent replay. No real notifications sent.');
+  const personResponse = await fetch(`${server.origin}/api/owner/people`, {
+    method: 'POST', headers: { Origin: server.origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Casey Integration' }),
+  });
+  assert.equal(personResponse.status, 201);
+  const { person } = await personResponse.json();
+  const issued = await fetch(`${server.origin}/api/owner/people/${person.person_id}/token`, { method: 'POST', headers: { Origin: server.origin, Cookie: cookie } });
+  assert.equal(issued.status, 201);
+  const memberToken = (await issued.json()).token;
+  const memberLogin = await fetch(`${server.origin}/api/login`, { method: 'POST', headers: { Origin: server.origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: memberToken }) });
+  const memberCookie = memberLogin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(`${server.origin}/api/owner/people`, { headers: { Cookie: memberCookie } })).status, 403);
+  const memberBody = new FormData();
+  memberBody.append('eventType', 'check_out'); memberBody.append('metadata', JSON.stringify(metadata()));
+  memberBody.append('photo', new File([jpeg], 'capture.jpg', { type: 'image/jpeg' }));
+  const memberId = randomUUID();
+  const memberSubmission = await fetch(`${server.origin}/api/checkin`, { method: 'POST', headers: { Origin: server.origin, Cookie: memberCookie, 'Idempotency-Key': memberId }, body: memberBody });
+  assert.equal(memberSubmission.status, 200);
+  for (let i = 0; i < 50; i++) {
+    const memberStatus = await (await fetch(`${server.origin}/api/checkin/events/${memberId}`, { headers: { Cookie: memberCookie } })).json();
+    if (memberStatus.deliveryStatus === 'accepted') break;
+    await delay(100);
+  }
+  assert.equal(requests.length, 3);
+  const memberEvent = JSON.parse(JSON.parse(requests[2].body).message.split('EVENT_JSON:\n')[1]);
+  assert.equal(memberEvent.personId, person.person_id); assert.equal(memberEvent.personName, 'Casey Integration');
+  assert.equal(memberEvent.schemaVersion, 1); assert.equal(memberEvent.eventType, 'check_out');
+  console.log('Integration smoke passed: owner/member website events → persistent queue → real worker → local fake hook, retry and idempotent replay. No real notifications sent.');
 } finally {
   await server?.close();
   await new Promise(resolve => hook.close(resolve));

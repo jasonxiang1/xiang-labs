@@ -3,11 +3,12 @@ import '@fontsource-variable/bodoni-moda';
 import '@fontsource-variable/dm-sans';
 import '../styles/global.css';
 import { config } from '../lib/config.mjs';
-import { readSession } from '../lib/security.mjs';
+import { authenticatedSession } from '../lib/auth.mjs';
 
 let authenticated = false;
 let available = true;
-try { authenticated = Boolean(readSession(Astro.request, config())); }
+let identity = null;
+try { identity = authenticatedSession(Astro.request, config()); authenticated = Boolean(identity); }
 catch { available = false; Astro.response.status = 503; }
 ---
 
@@ -59,6 +60,8 @@ catch { available = false; Astro.response.status = 503; }
               <button id="logout-button" class="text-button" type="button">Sign out</button>
             </div>
             <h2 id="capture-title">Capture this moment</h2>
+            <p id="signed-in-name">Signed in as <strong>{identity?.personName}</strong>.</p>
+            {identity?.role === 'owner' && <p><a href="/owner">Owner attendance &amp; tokens ↗</a></p>}
             <p>Choose an action, allow camera and location access, then snap a photo right here.</p>
             <div id="event-actions" class="actions">
               <button class="capture-button" data-event="check_in" type="button">Check in <span aria-hidden="true">↗</span></button>

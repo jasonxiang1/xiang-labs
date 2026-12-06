@@ -2,7 +2,7 @@
 
 A separate Astro app for `https://checkin.jasonxiang.com`. The repository root remains the static landing site. The flow is **token login → Check in/out → in-page camera → Snap photo → automatic photo/location validation**. No file picker, EXIF extraction, native-camera handoff, or manual upload is used.
 
-This app validates captures, saves attendance metadata locally, and optionally forwards it to OpenClaw for database processing and notifications. The shared token currently assigns every event to Jason; it does not distinguish people. Browser location and timestamps are client-supplied and do not prove physical attendance.
+This app validates captures, saves attendance metadata locally, and optionally forwards it to OpenClaw for database processing and notifications. The existing environment-managed token belongs to Jason, the owner. Owners can issue individual member tokens tied to stable person IDs and names. Browser location and timestamps are client-supplied and do not prove physical attendance.
 
 ## Review locally on your Mac
 
@@ -41,7 +41,7 @@ ExifTool and Perl are no longer needed. An older EXIFTOOL_PATH entry in an exist
 
 All commands support `--config /path/to/.env`. CHECKIN_CONFIG_FILE can also select a configuration file. Setup defaults to the existing origin, or http://localhost:4321 for a new local setup. It refuses malformed existing credentials rather than silently replacing them. File changes use a lock and atomic replacement with owner-only permissions. The raw login token is never saved: only its SHA-256 digest is stored. Copy newly printed tokens into a password manager, not chat or GitHub.
 
-Rotation invalidates existing sessions once the running server loads the new configuration. Restart the app after rotation; for Docker, use `docker compose up -d --force-recreate checkin`. Rotation does not restart processes for you. Environment-managed tokens must be changed through their environment manager instead of the local rotation command.
+Owner-token rotation invalidates owner sessions once the running server loads the new configuration. Member sessions remain valid unless their own token is replaced/revoked or the session-signing secret changes. Restart the app after rotation; for Docker, use `docker compose up -d --force-recreate checkin`. Rotation does not restart processes for you. Environment-managed tokens must be changed through their environment manager instead of the local rotation command.
 
 | Variable | Purpose |
 | --- | --- |
@@ -55,13 +55,21 @@ Development and production start commands validate configuration and the JPEG de
 
 Seven-day sessions use signed, host-only, HttpOnly, SameSite=Strict cookies (Secure on HTTPS). The token itself never enters browser storage or URLs. Logout expires that browser's cookie; copied stateless cookies remain valid until expiry or credential rotation. Keep check-in credentials separate from OpenClaw and GitHub credentials.
 
+## Named members and owner attendance
+
+Sign in with the existing owner token and open `/owner`, or follow the owner link on the capture page. Attendance defaults to **14 Pacific calendar days**, including today, and supports 7/30/90/365-day presets or custom inclusive dates. Filter by person and date; pages contain 50 events. This is read-only event history, without visit pairing, duration calculation, presence inference or attendance editing. Repeated check-ins/checkouts and any number of locations remain allowed.
+
+Under **People & tokens**, select a saved name from the dropdown, click **Add member token**, and copy the generated token from its one-time dialog. Use the separate **Add a new person** action to save a name once; **Edit saved name** updates the selected roster entry. Members use the same token-only login page; their assigned name appears on the capture page. Names may be duplicated, and the owner can rename people without changing old event payloads. Tokens are random 256-bit secrets with only SHA-256 hashes stored. Replacing/revoking a member token invalidates its sessions immediately. The owner token stays managed by the existing credential CLI/environment and cannot be revoked on the website.
+
+See [OWNER-SETUP.md](OWNER-SETUP.md) for the pre-deployment SQLite backup, transactional migration, API summary and ready-to-copy OpenClaw multi-person handoff. Existing cookies require a new login after upgrading, but existing raw login tokens remain usable. People, member hashes and event history share the current volume; no new environment variables or volumes are required.
+
 ## OpenClaw integration and existing Hostinger stack
 
 See [HOSTINGER-INTEGRATION.md](HOSTINGER-INTEGRATION.md) for the OpenClaw notification prompt, event-delivery behavior, storage preparation commands, recovery limits and the combined-stack [Compose template](compose.hostinger.yaml). That guide prepares storage without deploying or sending live messages. Do not use the standalone Caddy stack below on the existing VPS with Nginx Proxy Manager.
 
 Both `CHECKIN_OPENCLAW_HOOK_URL` and `CHECKIN_OPENCLAW_HOOK_TOKEN` must be configured to enable forwarding. The hook token must be at least 32 characters. The optional `CHECKIN_OPENCLAW_AGENT_ID` defaults to `main`. Both blank means local storage only; half-configured settings fail startup. `CHECKIN_DATA_DIR` defaults to `.data` locally and `/app/data` in Docker. Mount persistent storage at that Docker path. The supervised delivery worker runs automatically with `npm start` or `npm run dev` when forwarding is enabled; it resumes queued events after restart.
 
-`GET /api/checkin/events/{eventId}` is authenticated and scoped to the submitting login session. It reports local delivery status, never assumes downstream success from hook admission, and reports database/WhatsApp status as `unknown`. The UI polls briefly and offers a manual status refresh. There is no remote completion query configured yet. The private operator CLI is `npm run events -- status EVENT_ID` or `npm run events -- retry EVENT_ID` (reconcile with OpenClaw before replaying an accepted event).
+`GET /api/checkin/events/{eventId}` is authenticated: members can access their own submissions across login sessions, and the owner can inspect all events. It reports local delivery status, never assumes downstream success from hook admission, and reports database/WhatsApp status as `unknown`. The UI polls briefly and offers a manual status refresh. There is no remote completion query configured yet. The private operator CLI is `npm run events -- status EVENT_ID` or `npm run events -- retry EVENT_ID` (reconcile with OpenClaw before replaying an accepted event).
 
 ## Build and standalone Docker deployment
 

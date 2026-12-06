@@ -1,0 +1,104 @@
+---
+import '@fontsource-variable/bodoni-moda';
+import '@fontsource-variable/dm-sans';
+import '../styles/global.css';
+import { config } from '../lib/config.mjs';
+import { authenticatedSession } from '../lib/auth.mjs';
+import { pacificDate } from '../lib/history.mjs';
+
+let identity;
+try { identity = authenticatedSession(Astro.request, config()); }
+catch { return new Response('Owner view unavailable. Please try again later.', { status: 503 }); }
+if (!identity) return Astro.redirect('/');
+if (identity.role !== 'owner') return new Response('Owner access is required.', { status: 403 });
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Attendance &amp; tokens — Xiang Labs</title>
+  </head>
+  <body>
+    <div class="page owner-page" data-today={pacificDate()}>
+      <header class="masthead">
+        <a class="brand" href="/">xiang<span>—</span>labs</a>
+        <a href="/">Back to check-in ↗</a>
+      </header>
+      <main>
+        <span class="eyebrow">Owner view · {identity.personName}</span>
+        <h1>Attendance<span class="period">.</span></h1>
+        <p class="lede">Recorded moments, people, and access.</p>
+        <nav class="owner-tabs" aria-label="Owner sections">
+          <button id="attendance-tab" type="button" aria-controls="attendance-panel" aria-pressed="true">Attendance</button>
+          <button id="people-tab" class="secondary" type="button" aria-controls="people-panel" aria-pressed="false">People &amp; tokens</button>
+        </nav>
+        <p id="owner-notice" role="status" aria-live="polite"></p>
+        <section id="attendance-panel" aria-labelledby="attendance-title">
+          <h2 id="attendance-title">Event history</h2>
+          <p class="hint">Times are shown in Pacific time.</p>
+          <form id="history-filters" class="owner-filters">
+            <label>History length
+              <select id="history-length">
+                <option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option>
+                <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+                <option value="365">Last year</option><option value="custom">Custom dates</option>
+              </select>
+            </label>
+            <label>Person<select id="filter-person" name="personId"><option value="">Everyone</option></select></label>
+            <label>From<input id="filter-from" name="from" type="date" required min="1970-01-01" max="9998-12-31" /></label>
+            <label>Through<input id="filter-to" name="to" type="date" required min="1970-01-01" max="9998-12-31" /></label>
+            <button type="submit">Apply / refresh</button>
+          </form>
+          <p class="hint">Accepted means the hook queued the event. Database processing and WhatsApp delivery are not confirmed here.</p>
+          <p id="history-summary" aria-live="polite"></p>
+          <div id="attendance-events" class="event-list"></div>
+          <div class="owner-pagination">
+            <button id="previous-page" class="secondary" type="button" disabled>Previous</button>
+            <span id="page-label"></span>
+            <button id="next-page" class="secondary" type="button" disabled>Next</button>
+          </div>
+        </section>
+        <section id="people-panel" aria-labelledby="people-title" hidden>
+          <h2 id="people-title">People &amp; tokens</h2>
+          <p>Choose a saved name and generate a member token. They can use it on the normal sign-in page to check in and out.</p>
+          <button id="add-person" class="text-button" type="button">Add a new person</button>
+          <form id="member-token-form" class="panel token-controls">
+            <label for="token-person-select">Person’s name</label>
+            <select id="token-person-select" required><option value="">Choose a person</option></select>
+            <p id="token-selection-status" class="hint">Select a person to manage their member token.</p>
+            <button id="add-member-token" type="submit" hidden disabled>Add member token</button>
+            <button id="revoke-member-token" class="secondary" type="button" hidden>Revoke access</button>
+          </form>
+          <div id="people-list" class="people-list"></div>
+        </section>
+        <dialog id="person-dialog" aria-labelledby="person-dialog-title">
+          <h2 id="person-dialog-title">Add a person</h2>
+          <p>Save their name once. Choose it from the dropdown whenever you manage their token.</p>
+          <form id="create-person">
+            <label for="new-person-name">Saved name</label>
+            <input id="new-person-name" type="text" maxlength="80" required autocomplete="off" />
+            <div class="actions"><button type="submit">Save person</button><button id="close-person" class="secondary" type="button">Cancel</button></div>
+          </form>
+        </dialog>
+        <dialog id="token-dialog" aria-labelledby="token-title">
+          <h2 id="token-title">Save this token privately</h2>
+          <p id="token-person"></p>
+          <p>This token is shown once. Send it privately to its intended person. If lost, replace it.</p>
+          <label for="issued-token">New access token</label>
+          <input id="issued-token" type="text" readonly autocomplete="off" spellcheck="false" />
+          <div class="actions"><button id="copy-token" type="button">Copy token</button><button id="close-token" class="secondary" type="button">Done</button></div>
+          <p id="copy-notice" role="status"></p>
+        </dialog>
+        <noscript><p>Enable JavaScript to use the owner view.</p></noscript>
+      </main>
+      <footer><span>xiang—labs</span><p>Private attendance metadata. Photos are never stored.</p></footer>
+    </div>
+    <script>
+      import { mountOwner } from '../client/owner.mjs';
+      mountOwner();
+    </script>
+  </body>
+</html>

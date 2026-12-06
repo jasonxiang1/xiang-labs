@@ -75,7 +75,7 @@ export async function main(args = process.argv.slice(2)) {
       console.log(result.changed ? 'Private configuration saved.' : 'Existing credentials preserved. No changes made.');
       if (result.token) console.log(`Login token (save privately; shown once):\n${result.token}`);
       else console.log('Use your existing login token. If lost, run npm run token:rotate.');
-      if (result.changed) console.log('Restart the running app to load changes. Token rotation invalidates existing sessions.');
+      if (result.changed) console.log('Restart the running app to load changes. Owner token rotation invalidates owner sessions.');
     }
     return 0;
   } catch (error) {

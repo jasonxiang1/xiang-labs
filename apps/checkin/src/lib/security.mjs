@@ -48,26 +48,33 @@ export function validToken(token, config) {
     equal(createHash('sha256').update(token).digest('hex'), config.tokenHash);
 }
 
-function signature(payload, config) {
-  return createHmac('sha256', config.secret).update(`${config.tokenHash}.${payload}`).digest('base64url');
+function signature(payload, config, role) {
+  return createHmac('sha256', config.secret).update(`v2.${role === 'owner' ? config.tokenHash : 'member'}.${payload}`).digest('base64url');
 }
 
-export function createSession(config, now = Date.now()) {
+export function createSession(config, now = Date.now(), identity = { personId: 'jason', role: 'owner', credentialId: 'owner', credentialVersion: 1 }) {
   const payload = Buffer.from(JSON.stringify({
     sid: randomBytes(24).toString('base64url'),
     iat: Math.floor(now / 1000), exp: Math.floor(now / 1000) + SESSION_SECONDS,
+    v: 2, personId: identity.personId, role: identity.role,
+    credentialId: identity.credentialId, credentialVersion: identity.credentialVersion,
   })).toString('base64url');
-  return `${payload}.${signature(payload, config)}`;
+  return `${payload}.${signature(payload, config, identity.role)}`;
 }
 
 export function readSession(request, config, now = Date.now()) {
   const value = (request.headers.get('cookie') || '').split(';')
     .map(s => s.trim()).find(s => s.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-  if (!value || value.length > 512) return null;
+  if (!value || value.length > 1024) return null;
   const [payload, sig, extra] = value.split('.');
-  if (!payload || !sig || extra !== undefined || !equal(sig, signature(payload, config))) return null;
+  if (!payload || !sig || extra !== undefined) return null;
   try {
     const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (session.v !== 2 || !['owner', 'member'].includes(session.role) ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(session.personId || '') ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(session.credentialId || '') ||
+        !Number.isSafeInteger(session.credentialVersion) || session.credentialVersion < 1 ||
+        !equal(sig, signature(payload, config, session.role))) return null;
     const seconds = Math.floor(now / 1000);
     return /^[\w-]{32}$/.test(session.sid) && Number.isInteger(session.iat) &&
       Number.isInteger(session.exp) && session.iat <= seconds && session.exp > seconds &&

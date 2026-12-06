@@ -12,9 +12,9 @@ try {
   const login = await fetch(`${server.origin}/api/login`, { method: 'POST', headers: { Origin: server.origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: server.token }) });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  async function pageFor(options = {}) {
+  async function pageFor(options = {}, loginCookie = cookie) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    await context.addCookies([{ name: 'checkin_session', value: cookie.slice(cookie.indexOf('=') + 1), url: server.origin, httpOnly: true, sameSite: 'Strict' }]);
+    await context.addCookies([{ name: 'checkin_session', value: loginCookie.slice(loginCookie.indexOf('=') + 1), url: server.origin, httpOnly: true, sameSite: 'Strict' }]);
     await context.addInitScript(options => {
       const state = window.captureTest = { stopped: 0, locationCalls: 0, cameraMode: 'success', locationMode: 'success', ...options };
       const timeout = window.setTimeout.bind(window);
@@ -184,6 +184,90 @@ try {
     await expectText(page, 'session expired');
     assert.equal(await page.locator('#reload-login').isVisible(), true);
     assert.equal(await page.locator('#camera-panel').isVisible(), false);
+  });
+
+  await check('owner history and named-token lifecycle work on a phone-sized screen', {}, async page => {
+    await page.goto(`${server.origin}/owner?eventType=check_out&deliveryStatus=accepted`);
+    await page.locator('#history-summary').filter({ hasText: /events|No events/ }).waitFor();
+    assert.equal(await page.locator('#history-length').inputValue(), '14');
+    assert.equal(await page.locator('#filter-action, #filter-delivery').count(), 0);
+    assert.equal(new URL(page.url()).searchParams.has('eventType'), false);
+    assert.equal(new URL(page.url()).searchParams.has('deliveryStatus'), false);
+    const days = await page.evaluate(() => (Date.parse(document.querySelector('#filter-to').value) - Date.parse(document.querySelector('#filter-from').value)) / 86400000 + 1);
+    assert.equal(days, 14);
+    await page.locator('#history-length').selectOption('30');
+    await page.waitForFunction(() => (Date.parse(document.querySelector('#filter-to').value) - Date.parse(document.querySelector('#filter-from').value)) / 86400000 === 29);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.locator('#people-tab').click();
+    assert.equal(await page.locator('#add-member-token').isVisible(), false);
+    await page.locator('#token-person-select').selectOption('jason');
+    assert.equal(await page.locator('#add-member-token').isVisible(), false);
+    assert.equal(await page.locator('#member-token-form input[type=text]').count(), 0);
+    await page.locator('#add-person').click();
+    await page.locator('#new-person-name').fill('Morgan');
+    await page.locator('#create-person button[type=submit]').click();
+    const card = page.locator('.person-card').filter({ has: page.getByRole('heading', { name: 'Morgan', exact: true }) });
+    await page.locator('#person-dialog').waitFor({ state: 'hidden' });
+    await card.waitFor();
+    await page.locator('#add-member-token').click();
+    await page.locator('#token-dialog').waitFor({ state: 'visible' });
+    const memberToken = await page.locator('#issued-token').inputValue();
+    assert.match(memberToken, /^[a-f\d]{64}$/);
+    const personId = await card.getAttribute('data-person-id');
+    assert.equal(await page.locator('#token-person-select').inputValue(), personId);
+    await page.locator('#close-token').click();
+    assert.equal(await page.locator('#issued-token').inputValue(), '');
+    const loginMember = token => fetch(`${server.origin}/api/login`, { method: 'POST', headers: { Origin: server.origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) });
+    const memberLogin = await loginMember(memberToken); assert.equal(memberLogin.status, 200);
+    const memberCookie = memberLogin.headers.get('set-cookie').split(';')[0];
+    const member = await pageFor({}, memberCookie);
+    try {
+      await member.page.locator('#logout-button').click();
+      await member.page.locator('#login-form').waitFor({ state: 'visible' });
+      await member.page.locator('#token').fill(memberToken);
+      await member.page.locator('#login-button').click();
+      await member.page.locator('#event-actions').waitFor({ state: 'visible' });
+      assert.match(await member.page.locator('#signed-in-name').textContent(), /Morgan/);
+      assert.equal(await member.page.locator('a[href="/owner"]').count(), 0);
+      assert.equal((await member.page.goto(`${server.origin}/owner`)).status(), 403);
+      await member.page.goto(server.origin);
+      await begin(member.page); await member.page.locator('#snap-button').click();
+      await member.page.locator('#result').waitFor({ state: 'visible' });
+      const eventId = (await member.page.locator('#result-event').textContent()).replace('Submission: ', '');
+      await page.locator('#edit-person-name').click();
+      await page.locator('#new-person-name').fill('Morgan Updated');
+      await page.locator('#create-person button[type=submit]').click();
+      await page.locator('#person-dialog').waitFor({ state: 'hidden' });
+      const renamed = page.locator('.person-card').filter({ has: page.getByRole('heading', { name: 'Morgan Updated', exact: true }) });
+      await renamed.waitFor();
+      await member.page.reload(); assert.match(await member.page.locator('#signed-in-name').textContent(), /Morgan Updated/);
+      await begin(member.page, 'check_out'); await member.page.locator('#snap-button').click();
+      await member.page.locator('#result').waitFor({ state: 'visible' });
+      await page.locator('#attendance-tab').click();
+      await page.locator('#filter-person').selectOption(personId); await page.locator('#history-filters button').click();
+      await page.waitForFunction(() => document.querySelector('#history-summary').textContent.startsWith('2 events'));
+      assert.equal(await page.locator('.event-card').count(), 2);
+      assert.match(await page.locator('#attendance-events').textContent(), /Morgan · Check in/);
+      assert.match(await page.locator('#attendance-events').textContent(), /Morgan Updated · Check out/);
+      assert.equal(await page.locator('.event-card a[href^="https://www.google.com/maps"]').count(), 2);
+      if (process.env.CHECKIN_SCREENSHOTS) await page.screenshot({ path: join(process.env.CHECKIN_SCREENSHOTS, 'owner-attendance.png'), fullPage: true });
+      await page.locator('#people-tab').click();
+      page.once('dialog', dialog => dialog.accept());
+      await page.locator('#add-member-token').click();
+      await page.locator('#token-dialog').waitFor({ state: 'visible' });
+      const replacement = await page.locator('#issued-token').inputValue();
+      assert.notEqual(replacement, memberToken);
+      await page.locator('#close-token').click();
+      assert.equal((await loginMember(memberToken)).status, 401);
+      assert.equal((await fetch(`${server.origin}/api/checkin/events/${eventId}`, { headers: { Cookie: memberCookie } })).status, 401);
+      assert.equal((await loginMember(replacement)).status, 200);
+      page.once('dialog', dialog => dialog.accept());
+      await page.locator('#revoke-member-token').click();
+      await renamed.getByText('Member · revoked', { exact: true }).waitFor();
+      assert.equal((await loginMember(replacement)).status, 401);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      if (process.env.CHECKIN_SCREENSHOTS) await page.screenshot({ path: join(process.env.CHECKIN_SCREENSHOTS, 'owner-people.png'), fullPage: true });
+    } finally { await member.close(); }
   });
   console.log(`${checks} browser checks passed. Camera and location were mocked; physical phone checks remain manual.`);
 } finally {

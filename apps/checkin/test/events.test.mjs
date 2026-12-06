@@ -89,7 +89,7 @@ test('network uncertainty and invalid success bodies retry without retaining res
   }
 });
 
-test('identical submission retries retain event and receipt time; conflicting captures and other sessions are rejected', async t => {
+test('identical submission retries retain event and receipt time across sessions; conflicting captures are rejected', async t => {
   const store = new EventStore(':memory:'); t.after(() => store.close());
   const handlers = createHandlers({ store, photoValidator: async () => {} });
   const session = createSession(config), id = randomUUID(), capture = metadata();
@@ -108,10 +108,10 @@ test('identical submission retries retain event and receipt time; conflicting ca
     assert.deepEqual(await staleReplay.json(), result);
   } finally { Date.now = originalNow; }
   assert.equal((await handlers.checkin(uploadRequest({ session, capture: { ...capture, latitude: 0 }, headers }), config)).status, 409);
-  assert.equal((await handlers.checkin(uploadRequest({ capture, headers }), config)).status, 409);
+  assert.equal((await handlers.checkin(uploadRequest({ capture, headers }), config)).status, 200);
   const statusRequest = cookie => new Request(`${config.origin}/api/checkin/events/${id}`, { headers: { Cookie: `checkin_session=${cookie}` } });
   assert.equal((await handlers.eventStatus(statusRequest(session), id, config)).status, 200);
-  assert.equal((await handlers.eventStatus(statusRequest(createSession(config)), id, config)).status, 404);
+  assert.equal((await handlers.eventStatus(statusRequest(createSession(config)), id, config)).status, 200);
   assert.equal((await handlers.eventStatus(statusRequest('bad'), id, config)).status, 401);
   assert.equal((await handlers.checkin(uploadRequest({ headers: { 'Idempotency-Key': 'bad' } }), config)).status, 400);
 });

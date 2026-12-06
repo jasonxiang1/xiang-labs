@@ -81,3 +81,33 @@ footer p { max-width: 370px; text-align: right; }
   footer p { margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+
+/* Owner controls reuse the capture page's typography and colors. */
+.owner-page { width: min(100% - 80px, 1120px); }
+.owner-page main { width: 100%; }
+.owner-page h1 { font-size: clamp(56px, 10vw, 100px); }
+.owner-tabs, .owner-pagination { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 24px 0; }
+.owner-tabs button[aria-pressed=true] { background: var(--accent); color: #fffaf4; }
+.owner-tabs button[aria-pressed=false] { background: transparent; color: var(--accent); }
+.owner-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 24px 0; }
+.owner-page input, .owner-page select { display: block; width: 100%; min-height: 46px; font: inherit; padding: 10px; margin-top: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 3px; }
+.owner-filters button { margin: 0; align-self: end; }
+.event-list, .people-list { display: grid; gap: 16px; margin-top: 24px; }
+.event-card, .person-card { padding: 24px; background: #efe5d9; border-radius: 4px; min-width: 0; overflow-wrap: anywhere; }
+.event-card h3, .person-card h3 { font: 500 26px/1.3 var(--serif); margin: 0 0 12px; }
+.event-card p { margin: 8px 0; }
+.people-list { grid-template-columns: 1fr; max-width: 650px; }
+.token-controls { max-width: 650px; margin-top: 20px; }
+.token-controls #revoke-member-token { margin-top: 12px; }
+.person-card .actions { margin-top: 16px; }
+#owner-notice { min-height: 1.6em; }
+#owner-notice[data-error=true] { color: #9a3022; }
+.owner-page dialog { max-width: min(560px, calc(100% - 32px)); padding: 28px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); }
+.owner-page dialog::backdrop { background: #25231f99; }
+.owner-page dialog .actions { margin-top: 20px; }
+@media (max-width: 700px) {
+  .owner-page { width: calc(100% - 40px); }
+  .owner-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .people-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 380px) { .owner-filters { grid-template-columns: 1fr; } }

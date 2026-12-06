@@ -1,121 +1,120 @@
 # Private photo check-in
 
-A separate Astro server app for `https://checkin.jasonxiang.com`. The repository root remains the static `jasonxiang.com` landing site and links here. Install and build this directory independently; do not upload its source or server build to a static `public_html` directory.
+A separate Astro app for `https://checkin.jasonxiang.com`. The repository root remains the static landing site. The flow is **token login → Check in/out → in-page camera → Snap photo → automatic photo/location validation**. No file picker, EXIF extraction, native-camera handoff, or manual upload is used.
 
-The MVP validates an original photo's capture date and GPS coordinates. It does **not** save attendance records, send notifications, or call OpenClaw. A shared token grants access to the feature; it does not establish individual user identity.
+This MVP validates captures; it does not save attendance records, send notifications, or call OpenClaw. A shared token grants access, not individual user identity. Browser location and timestamps are client-supplied and do not prove physical attendance.
 
-## Local setup
+## Review locally on your Mac
 
-Use Node 24 (the repository `.nvmrc`) and install [ExifTool](https://exiftool.org/) with Perl. On macOS, `brew install exiftool`; on Debian/Ubuntu, `apt-get install libimage-exiftool-perl` in the application environment. A container must have ExifTool and Perl installed **inside** it.
+Run from the check-in app directory using Node 24:
 
 ```sh
-cd apps/checkin
+cd /Users/fengxiang/github_projects/xiang-labs/apps/checkin
+source "$HOME/.nvm/nvm.sh"
+nvm use 24
 npm ci
-cp .env.example .env
-```
-
-Generate a random token, its SHA-256 digest and an independent signing secret locally:
-
-```sh
-node --input-type=module <<'JS'
-import { createHash, randomBytes } from 'node:crypto';
-const token = randomBytes(32).toString('hex');
-console.log('Login token (save privately):', token);
-console.log('CHECKIN_TOKEN_SHA256=' + createHash('sha256').update(token).digest('hex'));
-console.log('CHECKIN_SESSION_SECRET=' + randomBytes(32).toString('hex'));
-JS
-```
-
-Paste the digest and signing secret into `.env`. Save the login token in a password manager; enter **the token**, not its digest, on the login page. Never commit or paste these values into chat. The generation command prints credentials intentionally in your local terminal; avoid shared terminal recordings.
-
-| Variable | Purpose |
-| --- | --- |
-| `CHECKIN_TOKEN_SHA256` | Required 64-character hex SHA-256 digest of a random access token |
-| `CHECKIN_SESSION_SECRET` | Required independent random signing secret, at least 32 bytes |
-| `CHECKIN_ORIGIN` | Exact public origin; defaults to `https://checkin.jasonxiang.com`; set `http://localhost:4321` for local development |
-| `EXIFTOOL_PATH` | Executable path, default `exiftool`; arguments are passed without a shell |
-| `CHECKIN_TRUSTED_PROXY_IPS` | Optional comma-separated exact IPs of trusted proxies; empty means ignore forwarded IP headers |
-
-```sh
+npm run setup
+npm run doctor
 npm run dev
 ```
 
-Open exactly `http://localhost:4321` when using the example origin. Local loopback HTTP is allowed only outside production and uses a non-Secure cookie. For local HTTPS use an HTTPS reverse proxy, set `CHECKIN_ORIGIN` to that HTTPS origin, and configure the proxy to preserve that public host. Production requires HTTPS. Missing/invalid configuration produces a generic 503 page and API response.
+Open **http://localhost:4321**. On first setup, save the printed login token privately and paste it into the website. Existing valid credentials are preserved on setup reruns, so an existing token continues to work. The token cannot be recovered from its stored hash; use explicit rotation if it is lost.
 
-## Build and run
+Allow camera and location access when the browser asks. Click Check in or Check out, then Snap photo. The app opens your Mac webcam (or prefers the rear camera on a phone), captures a JPEG, obtains a current location reading, and submits automatically. Mac location may be approximate; any valid reported accuracy is accepted.
+
+Keep the page open during capture. Cancel discards the capture. If location is denied, unavailable or times out, change this site's permissions if necessary and use Retry location in the page. A temporary photo can be reused only while its capture time remains close enough to the location reading; otherwise cancel and take another photo. Camera and location support cannot be guaranteed when permissions are blocked or device hardware/services are unavailable.
+
+Localhost is accepted as a secure context for local browser review. A phone accessing your Mac's LAN IP is a different origin and generally needs HTTPS; this setup does not automatically expose the app to your phone. Test physical phones using an HTTPS deployment or a separately configured trusted HTTPS development origin. Do not disable the app's origin checks.
+
+Stop a background Astro dev server with `npx astro dev stop` from this directory; use Control+C if running in the foreground. Restart after changing credentials. If port 4321 is occupied, stop the previous server or update CHECKIN_ORIGIN to match the actual address and port.
+
+ExifTool and Perl are no longer needed. An older EXIFTOOL_PATH entry in an existing private configuration is ignored; existing credentials do not need regeneration.
+
+## Credentials and configuration
+
+| Command | Behavior |
+| --- | --- |
+| `npm run setup` | Generate missing credentials, write private configuration, print a new login token once; preserve valid existing credentials |
+| `npm run setup -- --origin https://checkin.jasonxiang.com` | Configure an explicit production origin |
+| `npm run doctor` | Check Node 24, credential/origin configuration and the JPEG decoder without printing secrets |
+| `npm run token:rotate` | Explicitly replace the login token and show its replacement once; keep other settings |
+
+All commands support `--config /path/to/.env`. CHECKIN_CONFIG_FILE can also select a configuration file. Setup defaults to the existing origin, or http://localhost:4321 for a new local setup. It refuses malformed existing credentials rather than silently replacing them. File changes use a lock and atomic replacement with owner-only permissions. The raw login token is never saved: only its SHA-256 digest is stored. Copy newly printed tokens into a password manager, not chat or GitHub.
+
+Rotation invalidates existing sessions once the running server loads the new configuration. Restart the app after rotation; for Docker, use `docker compose up -d --force-recreate checkin`. Rotation does not restart processes for you. Environment-managed tokens must be changed through their environment manager instead of the local rotation command.
+
+| Variable | Purpose |
+| --- | --- |
+| CHECKIN_TOKEN_SHA256 | SHA-256 digest of a random 256-bit login token |
+| CHECKIN_SESSION_SECRET | Independent random session-signing secret, at least 32 bytes |
+| CHECKIN_ORIGIN | Exact website origin; local development uses http://localhost:4321; production requires HTTPS |
+| CHECKIN_TRUSTED_PROXY_IPS | Optional comma-separated exact IPs of trusted reverse proxies; blank ignores forwarded IPs |
+| CHECKIN_CONFIG_FILE | Optional path to the private configuration file, default apps/checkin/.env |
+
+Development and production start commands validate configuration and the JPEG decoder before starting the server. Configuration is loaded from the selected file and environment; conflicting credential values cause a categorical error naming the variable without showing either value. Environment values override non-credential settings. Development requests recheck configuration, so changing the file while an older credential remains in the running environment requires a restart. The production bundle receives runtime configuration from the startup script; secrets are not embedded at build time.
+
+Seven-day sessions use signed, host-only, HttpOnly, SameSite=Strict cookies (Secure on HTTPS). The token itself never enters browser storage or URLs. Logout expires that browser's cookie; copied stateless cookies remain valid until expiry or credential rotation. Keep check-in credentials separate from OpenClaw and GitHub credentials.
+
+## Build and Docker deployment
 
 ```sh
 npm run build
-# Inject secrets and CHECKIN_ORIGIN using the runtime's environment manager.
-NODE_ENV=production HOST=127.0.0.1 PORT=4321 npm start
+npm start
 ```
 
-Production secrets are read at runtime; `npm start` does not load `.env` automatically. For a local built-server test, use Node's `--env-file=.env` option with `dist/server/entry.mjs` and omit `NODE_ENV=production` when testing on HTTP loopback. Bind to `0.0.0.0` only when required inside a container/private network. Terminate HTTPS at a reverse proxy; cap request bodies there at 21 MiB and enforce upload/idle timeouts. Keep request bodies, response bodies, cookies and precise location fields out of proxy/APM logs. Do not cache any page or API response.
+`npm start` defaults to production, so CHECKIN_ORIGIN must be HTTPS. For a built-server localhost review, use `NODE_ENV=development npm start`. Build and restart through separate releases; do not overwrite a running release's lazy-loaded route chunks.
 
-This change does not deploy, change DNS, provision Hostinger resources or configure production secrets. Hosting needs a persistent Node process plus ExifTool/Perl. The parent static site's hosting settings need no runtime change. Add DNS and HTTPS for the subdomain separately after review.
+The Compose project xiang-checkin builds from the cloned source. Publishing an image is optional. It runs the app privately and publishes only Caddy's ports 80 and 443. Confirm those ports are free, point the checkin DNS A record at the VPS, and allow incoming TCP 80/443 before deploying. If another proxy owns the ports, integrate with it first. Preserve Caddy's certificate volumes.
 
-Restart the Node process for each new build. Use separate release directories when deploying so a running server can still load its original build's route chunks until it is stopped.
-
-## Docker deployment from GitHub
-
-The checked-in `Dockerfile`, `compose.yaml` and `Caddyfile` run this app as the separate Compose project `xiang-checkin`. The VPS builds the app image directly from its cloned source using `build: .`; publishing an image to Docker Hub or GitHub Container Registry is not required. Node, ExifTool and Perl are installed inside the app image. Only Caddy publishes ports 80 and 443; the app is reachable on the private Compose network.
-
-After cloning this repository onto the VPS, create `apps/checkin/.env` there with the token digest, signing secret and `CHECKIN_ORIGIN=https://checkin.jasonxiang.com` as described above. Keep `.env` out of Git. The Docker build also excludes `.env` files. Point the `checkin` DNS A record to the VPS, allow TCP ports 80 and 443, and confirm those ports are not already occupied by another service before starting Caddy. If an existing reverse proxy owns either port, integrate with that proxy before deployment.
-
-From the cloned repository's `apps/checkin` directory:
+The VPS does not need host-installed Node. Bootstrap configuration with the built image from apps/checkin:
 
 ```sh
+docker build -t xiang-checkin:local .
+docker run --rm --user "$(id -u):$(id -g)" \
+  --mount type=bind,source="$PWD",target=/config \
+  xiang-checkin:local node scripts/credentials.mjs setup \
+  --config /config/.env --origin https://checkin.jasonxiang.com
+
 docker compose up -d --build
 docker compose ps
-docker compose exec checkin exiftool -ver
+docker compose run --rm checkin npm run doctor
 ```
 
-Caddy obtains and renews the HTTPS certificate automatically. Its certificate state is kept in named volumes; preserve those volumes during updates. `.env` is injected at runtime and never copied into the image.
+The setup command writes .env into the mounted host directory; save the displayed login token. Compose injects it at runtime using env_file. The Docker build excludes .env files. The image contains the startup/credential commands and JPEG decoder, with no ExifTool or Perl dependency. To rotate in Docker, repeat the mounted invocation using `rotate --config /config/.env`, then recreate the app container.
 
-For subsequent updates, pull the repository and run `docker compose up -d --build` again from this directory. The source build runs in a new image before the application container is replaced. Do not rebuild `dist` inside a running application container.
+For updates, pull the repository and run `docker compose up -d --build`. Pasting only the Compose YAML into a web editor does not supply its source build context or Caddyfile. Deployment entirely from such an editor would require a published image and separately supplied configuration.
 
-The Compose file needs a local checkout for `build: .` and `./Caddyfile`. Pasting only its YAML into Hostinger's Docker Manager does not supply those files. To deploy entirely from a Compose editor without a server checkout, first publish an app image and provide the Caddy configuration to that deployment. These are alternative deployment methods; do not run a second project against the same public ports.
+No production deployment, DNS change, or production credential change is performed by this code update.
 
-## API and session behavior
+## API and validation
 
-All POSTs require an `Origin` header equal to `CHECKIN_ORIGIN`. Browser requests use same-origin cookies; no CORS access is enabled.
+All POSTs require Origin equal to CHECKIN_ORIGIN. Existing same-origin, authentication, rate-limit, no-store and abuse controls remain. Astro's automatic request-URL origin check is replaced by the explicit fixed-origin check for compatibility with HTTPS proxies. Leave Astro security.allowedDomains unset so its clientAddress resolution does not bypass the app's explicit proxy checks.
 
-The app uses its own fixed-origin check instead of Astro's request-URL origin check so HTTPS termination works without trusting forwarded host headers. Leave Astro `security.allowedDomains` unset: adding it can make Astro resolve `clientAddress` from forwarded IPs before the app's explicit proxy checks. All mutation routes must continue to call `requireOrigin`.
+- POST /api/login: JSON `{ "token": "..." }`; sets the session cookie.
+- POST /api/logout: expires the browser cookie.
+- POST /api/checkin: multipart with exactly one eventType (`check_in` or `check_out`), photo (JPEG), and metadata (JSON).
 
-- `POST /api/login`: JSON `{ "token": "..." }`; success sets a signed, host-only, HttpOnly, SameSite=Strict cookie for seven days (Secure on HTTPS).
-- `POST /api/logout`: expires that browser's cookie. Sessions are stateless: a copied cookie remains valid until expiry or token/signing-secret rotation. Rotating either configured credential invalidates every session.
-- `POST /api/checkin`: authenticated `multipart/form-data` with exactly one `photo` and one `eventType` (`check_in` or `check_out`). A successful response is `{ ok, eventType, captureTime, timezoneOffset, latitude, longitude, receivedAt }`.
+Metadata is `{ capturedAt, latitude, longitude, accuracyMeters, locationTimestamp }`; timestamps are UTC ISO strings with milliseconds. Success returns `{ ok, eventType, ...metadata, receivedAt }`. receivedAt is authoritative server time; other values are client-supplied. No EXIF is required or parsed.
 
-Errors use `{ "error": { "code": "...", "message": "..." } }`. Statuses are 400 for malformed input, 401 for authentication failure, 403 for wrong/missing origin, 413 for size limits, 415 for unsupported/mismatched formats, 422 for missing/invalid metadata, 429 for rate limits and 503 for missing configuration, unavailable/timed-out parser or busy processing. Unsupported HTTP methods are handled by Astro.
+Coordinates must be finite and within geographic ranges; zero is valid. Accuracy must be positive and finite; there is no 50-meter threshold. Capture and location timestamps must be within 30 seconds of each other, no older than two minutes at server receipt and no more than one minute ahead. Keep device time automatic. The browser requests a fresh high-accuracy reading with a 15-second timeout, refreshes stale readings, and retains no capture after success/cancellation/session expiry. It caps the longest photo edge at 1920 pixels and encodes JPEG at quality 0.9.
 
-Photos are limited to 20 MiB each and 21 MiB for the complete multipart request, with streaming limits even when Content-Length is absent. JPEG and HEIC/HEIF signatures must agree with any specific MIME type; empty or generic MIME types are accepted only when the signature is supported. ExifTool independently confirms the format. At most two uploads process at once; additional requests receive 503 with Retry-After. Login attempts are limited to ten per IP per fifteen minutes and uploads to ten per session per minute.
+The server verifies JPEG MIME/signature and fully decodes the image with sharp, rejecting malformed/truncated data and more than 16 megapixels. Limits remain 20 MiB per image, 21 MiB per request including streamed bodies, two concurrent processing requests, ten uploads per session per minute, and ten login attempts per IP per fifteen minutes. Proxy configuration also enforces the body cap and timeouts. Rate state is bounded and in memory; multiple app instances need a shared limiter.
 
-Rate-limit state is bounded and in memory. Restarting the process resets limits; multiple instances need a shared limiter before scaling. Behind a proxy, configure its exact IP and ensure it appends/sanitizes `X-Forwarded-For`; the app walks trusted hops from right to left. Without this configuration, visitors may share the proxy's login limit. The adapter itself must also be behind a correctly configured trusted proxy, and the backend port must not be publicly reachable.
+Errors use `{ error: { code, message } }`: 400 malformed multipart, 401 authentication, 403 origin, 413 size, 415 format, 422 invalid photo/location/timestamps, 429 rate limits, and 503 missing configuration or busy processing.
 
-## Metadata and privacy
+## Privacy and verification
 
-- Prefer valid `DateTimeOriginal`, falling back to embedded `CreateDate`; never use upload time or filesystem dates. Validate calendar values and timezone offsets.
-- Preserve capture wall-clock time with the recorded offset. Missing offset returns an ISO-style local datetime and `timezoneOffset: null`; never invent UTC or convert it using the server's timezone.
-- Require numeric GPS latitude/longitude, valid hemisphere references and valid ranges. Zero coordinates are accepted. Accuracy and altitude are not required or used to gate submissions.
-- No capture-age limit or authenticity guarantee: uploaded metadata is editable and an older photo can pass.
-- No image, raw EXIF or validation event is written to disk or a database. Images go to ExifTool on stdin, and only selected tags return. Subprocess output is bounded to 32 KiB and processing to ten seconds. Stderr is drained without logging. Image buffers and selected tags become eligible for garbage collection after each request; this is not a guarantee of immediate secure memory erasure.
-- The browser sends the file unchanged by this app. It does not display an image preview or exact coordinates. The selected coordinates are present in the authenticated JSON response, held temporarily by the browser.
+The live camera preview is temporary. Images, coordinates and events are processed in memory and never written to an application database or image file. No post-capture photo preview or exact coordinates are displayed. Camera tracks stop after capture/cancel/page exit; hiding the page cancels an active capture. Uploads are aborted on cancellation and discarded server responses are ignored. Memory becomes eligible for garbage collection; immediate secure erasure is not guaranteed.
 
-The native file input requests the rear camera, but browsers can show a picker, transcode files, or remove metadata. The server always validates the actual received file. If metadata is missing, enable Camera location tagging and upload a newly taken original from the native Camera app. No browser location permission is requested.
-
-## Verification
+Credentials, image bytes, request bodies and precise locations must not be captured by server, proxy or APM logging. No analytics or outbound OpenClaw requests are added.
 
 ```sh
 npm test
-EXIFTOOL_PATH=/absolute/path/to/exiftool npm test
 npm run build
-EXIFTOOL_PATH=/absolute/path/to/exiftool npm run test:server
+npm run test:server
+npm run test:browser
 ```
 
-Unit and handler tests run without external services. Real JPEG/HEIC integration tests use the committed synthetic fixtures and run when ExifTool is available (otherwise explicitly skipped). ExifTool is required in production. Tests cover authentication/session rotation, limits, malformed requests, calendar/timezone validation, GPS hemisphere/ranges, missing accuracy, subprocess failure/timeout and supported file signatures.
+Browser tests use Playwright with a synthetic camera stream and location, never your actual camera or position. macOS uses installed Google Chrome by default; use BROWSER_CHANNEL to select another installed Chromium channel. On Linux install the test browser with `npx playwright install chromium`. HEADED=1 shows the test browser. HTTP and browser checks start and stop isolated localhost servers with temporary credentials; existing .env is untouched.
 
-`test:server` requires a completed build, ExifTool and permission to bind localhost. It starts and stops a temporary built-server process with random test-only credentials, then checks real HTTP login, cookies, JPEG/HEIC uploads, failure responses, the adapter's streamed body limit and logout.
-
-Before release, test on a physical iPhone with Safari and an Android phone with Chrome: camera versus picker behavior, original JPEG/HEIC uploads, missing location metadata, cancel/retry, reselecting the same photo, login/logout and session expiry. Desktop automation cannot verify native mobile camera behavior. Verify production proxy 413 responses and trusted client IP handling after deploying.
-
-OpenClaw integration and persistent check-in records are deferred; no hook URLs, tokens, user-recipient mappings or outbound webhook code are included.
+Before release, manually verify a physical iPhone with Safari and Android phone with Chrome over HTTPS: initial permissions, rear camera, snap-and-submit without leaving the page, denied permission recovery, location retry, cancellation and login/logout. Also review the Mac webcam with real OS permissions. Automated mocks do not establish physical-device compatibility or availability of location fixes.

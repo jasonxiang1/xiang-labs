@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHandlers } from '../src/lib/handlers.mjs';
 import { createSession } from '../src/lib/security.mjs';
-import { config, jpeg, loginRequest, tags, uploadRequest } from './helpers.mjs';
+import { config, jpeg, loginRequest, metadata, uploadRequest } from './helpers.mjs';
 
 test('login returns a session cookie and logout expires it', async () => {
   const handlers = createHandlers();
@@ -26,13 +26,13 @@ test('malformed and cross-origin login requests fail', async () => {
 });
 test('authentication and origin rejection happen before image parsing', async () => {
   let parsed = 0;
-  const handlers = createHandlers({ parser: async () => { parsed++; return tags; } });
+  const handlers = createHandlers({ photoValidator: async () => { parsed++; return; } });
   assert.equal((await handlers.checkin(uploadRequest({ session: 'bad' }), config)).status, 401);
   assert.equal((await handlers.checkin(uploadRequest({ headers: { Origin: 'https://other.example' } }), config)).status, 403);
   assert.equal(parsed, 0);
 });
-test('successful check-in/out returns only selected validation fields and original bytes reach parser', async () => {
-  const handlers = createHandlers({ parser: async bytes => { assert.deepEqual(bytes, jpeg); return { ...tags, CameraSerialNumber: 'private' }; } });
+test('successful check-in/out returns selected capture fields and the captured JPEG reaches validation', async () => {
+  const handlers = createHandlers({ photoValidator: async bytes => { assert.deepEqual(bytes, jpeg); return; } });
   for (const eventType of ['check_in', 'check_out']) {
     const response = await handlers.checkin(uploadRequest({ eventType }), config);
     assert.equal(response.status, 200);
@@ -42,20 +42,23 @@ test('successful check-in/out returns only selected validation fields and origin
   }
 });
 test('bad metadata, unsupported images and unexpected form fields fail', async () => {
-  const handlers = createHandlers({ parser: async () => ({ ...tags, GPSLatitude: undefined }) });
-  assert.equal((await handlers.checkin(uploadRequest(), config)).status, 422);
+  const handlers = createHandlers();
+  assert.equal((await handlers.checkin(uploadRequest({ capture: { ...metadata(), latitude: 91 } }), config)).status, 422);
   assert.equal((await handlers.checkin(uploadRequest({ mime: 'image/png' }), config)).status, 415);
   assert.equal((await handlers.checkin(uploadRequest({ eventType: 'other' }), config)).status, 400);
   assert.equal((await handlers.checkin(uploadRequest({ extra: form => form.append('photo', new File([jpeg], 'extra.jpg')) }), config)).status, 400);
   assert.equal((await handlers.checkin(uploadRequest({ extra: form => form.append('recipient', 'arbitrary') }), config)).status, 400);
+  assert.equal((await handlers.checkin(uploadRequest({ extra: form => form.delete('metadata') }), config)).status, 400);
+  assert.equal((await handlers.checkin(uploadRequest({ extra: form => form.set('metadata', '{') }), config)).status, 422);
+  assert.equal((await handlers.checkin(uploadRequest({ extra: form => form.append('metadata', '{}') }), config)).status, 400);
 });
 test('oversized photos and declared bodies fail without running parser', async () => {
-  const handlers = createHandlers({ parser: async () => assert.fail('parser should not run') });
+  const handlers = createHandlers({ photoValidator: async () => assert.fail('parser should not run') });
   assert.equal((await handlers.checkin(uploadRequest({ bytes: Buffer.alloc(20 * 1024 * 1024 + 1) }), config)).status, 413);
   assert.equal((await handlers.checkin(uploadRequest({ headers: { 'Content-Length': String(22 * 1024 * 1024) } }), config)).status, 413);
 });
 test('upload rate limiting is per session', async () => {
-  const handlers = createHandlers({ parser: async () => tags });
+  const handlers = createHandlers({ photoValidator: async () => {} });
   const session = createSession(config);
   for (let i = 0; i < 10; i++) assert.equal((await handlers.checkin(uploadRequest({ session }), config)).status, 200);
   assert.equal((await handlers.checkin(uploadRequest({ session }), config)).status, 429);
@@ -63,7 +66,7 @@ test('upload rate limiting is per session', async () => {
 });
 test('concurrent processing is bounded and capacity is released on completion', async () => {
   const releases = [];
-  const handlers = createHandlers({ parser: () => new Promise(resolve => releases.push(() => resolve(tags))) });
+  const handlers = createHandlers({ photoValidator: () => new Promise(resolve => releases.push(() => resolve())) });
   const first = handlers.checkin(uploadRequest(), config);
   const second = handlers.checkin(uploadRequest(), config);
   // Let both requests finish parsing their multipart bodies.

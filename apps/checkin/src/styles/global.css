@@ -45,7 +45,11 @@ form button { width: 100%; margin-top: 16px; }
 .text-button { background: none; color: var(--muted); border: 0; text-decoration: underline; padding: 0; min-height: 32px; font-size: 12px; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .secondary { background: transparent; color: var(--accent); }
-.camera-input { display: none; }
+.camera-panel { margin-top: 20px; scroll-margin-top: 20px; }
+.camera-panel video { display: block; width: 100%; max-height: 55svh; object-fit: contain; background: #25231f; border-radius: 4px; }
+.camera-actions { margin-top: 18px; }
+#retry-location { margin-top: 14px; }
+#reload-login { color: var(--accent); }
 details { border-top: 1px solid var(--line); margin-top: 25px; padding-top: 20px; font-size: 13px; color: var(--muted); }
 summary { cursor: pointer; color: var(--ink); line-height: 1.6; }
 .status { display: flex; align-items: baseline; gap: 10px; margin: 20px 0; color: var(--muted); font-size: 13px; }

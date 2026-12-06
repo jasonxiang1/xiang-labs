@@ -3,18 +3,28 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24 <25" },
+  "engines": {
+    "node": ">=24 <25"
+  },
   "scripts": {
-    "dev": "astro dev --host 127.0.0.1",
+    "dev": "node scripts/run.mjs dev",
     "build": "astro build",
-    "start": "node dist/server/entry.mjs",
+    "start": "node scripts/run.mjs start",
+    "setup": "node scripts/credentials.mjs setup",
+    "doctor": "node scripts/credentials.mjs doctor",
+    "token:rotate": "node scripts/credentials.mjs rotate",
     "test": "node --test test/*.test.mjs",
-    "test:server": "node test/server-smoke.mjs"
+    "test:server": "node test/server-smoke.mjs",
+    "test:browser": "node test/browser-smoke.mjs"
   },
   "dependencies": {
     "@astrojs/node": "^11.1.7",
     "@fontsource-variable/bodoni-moda": "^5.3.0",
     "@fontsource-variable/dm-sans": "^5.3.0",
-    "astro": "^7.4.13"
+    "astro": "^7.4.13",
+    "sharp": "^0.35.4"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
   }
 }

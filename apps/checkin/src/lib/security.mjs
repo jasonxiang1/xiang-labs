@@ -33,7 +33,6 @@ export function getConfig(env = process.env) {
   return {
     origin, tokenHash: tokenHash.toLowerCase(), secret,
     secure: origin.startsWith('https:'),
-    exiftool: env.EXIFTOOL_PATH || 'exiftool',
     trustedProxies: (env.CHECKIN_TRUSTED_PROXY_IPS || '').split(',').map(s => s.trim()).filter(Boolean),
   };
 }

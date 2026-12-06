@@ -2,9 +2,9 @@ import {
   HttpError, RateLimiter, clientIP, createSession, errorResponse, json, readBody,
   readSession, requireOrigin, sessionCookie, validToken,
 } from './security.mjs';
-import { PHOTO_BYTES, REQUEST_BYTES, extractMetadata, identifyPhoto, validateMetadata } from './metadata.mjs';
+import { PHOTO_BYTES, REQUEST_BYTES, validateCapture, validatePhoto } from './capture.mjs';
 
-export function createHandlers({ limiter = new RateLimiter(), parser = extractMetadata } = {}) {
+export function createHandlers({ limiter = new RateLimiter(), photoValidator = validatePhoto } = {}) {
   let uploadsInProgress = 0;
   async function login(request, address, config) {
     try {
@@ -51,16 +51,19 @@ export function createHandlers({ limiter = new RateLimiter(), parser = extractMe
       catch { throw new HttpError(400, 'INVALID_REQUEST', 'The photo upload was malformed. Try again.'); }
       const eventType = form.get('eventType');
       const photo = form.get('photo');
+      const metadata = form.get('metadata');
       if (form.getAll('eventType').length !== 1 || form.getAll('photo').length !== 1 ||
-          [...form.keys()].some(key => !['photo', 'eventType'].includes(key)) ||
+          form.getAll('metadata').length !== 1 || typeof metadata !== 'string' || metadata.length > 4096 ||
+          [...form.keys()].some(key => !['photo', 'eventType', 'metadata'].includes(key)) ||
           !['check_in', 'check_out'].includes(eventType) || !(photo instanceof File) || !photo.size) {
         throw new HttpError(400, 'INVALID_REQUEST', 'Choose exactly one photo and a check-in action.');
       }
       if (photo.size > PHOTO_BYTES) throw new HttpError(413, 'UPLOAD_TOO_LARGE', 'Choose a photo under 20 MiB.');
-      const original = Buffer.from(await photo.arrayBuffer());
-      const format = identifyPhoto(original, photo.type);
-      const tags = await parser(original, config.exiftool);
-      const validated = validateMetadata(tags, format);
+      let input;
+      try { input = JSON.parse(metadata); }
+      catch { throw new HttpError(422, 'INVALID_CAPTURE', 'Photo time and current location are required.'); }
+      const validated = validateCapture(input);
+      await photoValidator(Buffer.from(await photo.arrayBuffer()), photo.type);
       return json({ ok: true, eventType, ...validated, receivedAt: new Date().toISOString() });
     } catch (error) { return errorResponse(error); }
     finally { if (admitted) uploadsInProgress--; }

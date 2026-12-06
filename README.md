@@ -26,7 +26,7 @@ The initial static build has been deployed directly to Hostinger. `.hostinger/si
 
 ## Photo check-in app
 
-The homepage links to `https://checkin.jasonxiang.com/`. Its separate Node-backed Astro application lives in [`apps/checkin`](apps/checkin/README.md), with token access and original-photo date/GPS validation. It must be built and hosted separately; the root build remains static. The subdomain has not been deployed or configured by this change.
+The homepage links to `https://checkin.jasonxiang.com/`. Its separate Node-backed Astro application lives in [`apps/checkin`](apps/checkin/README.md), with token access, in-page camera capture and current browser-location validation. It must be built and hosted separately; the root build remains static. The subdomain has not been deployed or configured by this change.
 
 ## Editing the landing page
 
